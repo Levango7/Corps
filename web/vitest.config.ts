@@ -1,4 +1,4 @@
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import path from "path";
 
@@ -15,7 +15,14 @@ export default defineConfig({
     setupFiles: ["./tests/setup.ts"],
     globals: true,
     // 收集 tests/ 下的测试：工具函数用例 .test.ts，组件用例 .test.tsx
-    include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    include:
+      process.env.DELIVERABLE_INTEGRATION === "1"
+        ? ["tests/integration/deliverable-fullchain.test.ts"]
+        : ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
+    exclude:
+      process.env.DELIVERABLE_INTEGRATION === "1"
+        ? []
+        : [...configDefaults.exclude, "tests/integration/deliverable-fullchain.test.ts"],
     // 超时预算按**分条件实测**取值，冷/热两种条件都必须写清，否则数字会误导人
     // （2026-09-30 复算修正：本注释此前把冷启动值误标成"服务已热"，见 CHANGELOG 同日修正条目）：
     //  - tests/integration/rbac.test.ts：热态单跑 tests=5.32s（并发会话独立测得 5.27s，互相印证）；
