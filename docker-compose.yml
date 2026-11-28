@@ -256,6 +256,8 @@ services:
     image: corps-web:latest
     container_name: corps-cron
     restart: unless-stopped
+    # BusyBox 需要 root 才能加载按用户名区分的 spool；具体任务仍以 nextjs 执行。
+    user: root
     entrypoint: ["/app/entrypoint-cron.sh"]
     depends_on:
       app:
@@ -265,6 +267,16 @@ services:
       CRON_SECRET: ${CRON_SECRET:-}
       # 调度时区（可选，默认 UTC；北京时间填 Asia/Shanghai）
       CRON_TZ: ${CRON_TZ:-UTC}
+    volumes:
+      # 与 app 一致使用源码 LF 干净版，避免镜像内旧入口与当前 compose 配置漂移。
+      - ./web/docker/entrypoint-cron.sh:/app/entrypoint-cron.sh:ro
+    healthcheck:
+      # 不能继承 app 镜像的 127.0.0.1:3000 检查；cron 容器没有 Next.js 端口。
+      test: ["CMD-SHELL", "ps -o comm | grep -q '^crond$' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - corps-net
 

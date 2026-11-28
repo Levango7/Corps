@@ -27,6 +27,9 @@ services:
       # 日报 adapter 与交付代理共用同一 sidecar；两个变量都要保留。
       LOOM_RUNTIME_URL: http://nexusloom:8910
       LOOM_RUNTIME_API_KEY: ${NEXUSLOOM_API_KEY}
+      # app 的 DeepSeek SDK 与 Python sidecar 使用不同变量名；key 仅从 env 注入。
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
     depends_on:
       nexusloom:
         condition: service_healthy
