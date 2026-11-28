@@ -218,6 +218,7 @@ model Workspace {
   conversations      Conversation[]
   deliverables       Deliverable[]
   deliveryOutbox     DeliveryOutbox[]
+  deliverableWebhookEvents DeliverableWebhookEvent[]
   subscriptions      Subscription?
   analyticsEvents    AnalyticsEvent[]
   labels             Label[]
@@ -2601,6 +2602,7 @@ model Deliverable {
 
   workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user       User      @relation("DeliverableUser", fields: [createdBy], references: [id], onDelete: Cascade)
+  webhookEvents DeliverableWebhookEvent[]
 
   @@unique([workspaceId, taskId])
   @@index([workspaceId, status])
@@ -2631,6 +2633,24 @@ model DeliveryOutbox {
   @@index([status, nextAttemptAt])
   @@index([leaseUntil])
   @@map("delivery_outbox")
+}
+
+/// Webhook 幂等账：显式 event_id 优先，否则存规范化事件指纹。
+model DeliverableWebhookEvent {
+  workspaceId   String   @map("workspace_id") @db.Uuid
+  eventKey      String   @map("event_key") @db.VarChar(200)
+  deliverableId String   @map("deliverable_id") @db.Uuid
+  taskId        String   @map("task_id") @db.VarChar(64)
+  fingerprint   String   @map("fingerprint") @db.VarChar(64)
+  status        String   @map("status") @db.VarChar(20)
+  receivedAt    DateTime @default(now()) @db.Timestamptz
+
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliverable Deliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, eventKey])
+  @@index([workspaceId, taskId])
+  @@map("deliverable_webhook_events")
 }
 
 model EmailAccount {

@@ -170,6 +170,9 @@ services:
       # 定时作业鉴权：cron 调度容器（下方 cron 服务）与本服务共用，
       # 调用 /api/cron/* 时携带 Authorization: Bearer ${CRON_SECRET}
       CRON_SECRET: ${CRON_SECRET:-}
+      # 交付 Webhook：生产必须配置密钥；无密钥仅允许显式开发开关的本机模式
+      DELIVERABLE_WEBHOOK_SECRET: ${DELIVERABLE_WEBHOOK_SECRET:-}
+      DELIVERABLE_WEBHOOK_ALLOW_INSECURE_DEV: ${DELIVERABLE_WEBHOOK_ALLOW_INSECURE_DEV:-false}
       # 日历集成（可选；CALENDAR_CRYPTO_KEY 生产必填——见 web/lib/crypto.ts，
       # 缺失时生产启动即抛错；其余未配置时设置页隐藏连接入口）
       CALENDAR_CRYPTO_KEY: ${CALENDAR_CRYPTO_KEY:-}

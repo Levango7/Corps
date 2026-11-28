@@ -71,6 +71,7 @@ BEGIN
     'gov_docs','gov_doc_opinions','gov_doc_exchanges','gov_doc_attachments',
     -- AI 交付域（nexusloom sidecar 交付账本落库；workspace_id 谓词）
     'deliverables',
+    'deliverable_webhook_events',
     -- 交付同步 outbox（worker 仅经 cron op；其余入口只允许工作区 SELECT）
     'delivery_outbox'
   ] LOOP
@@ -1052,6 +1053,21 @@ CREATE POLICY p_deliverables_update ON deliverables FOR UPDATE
   WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 DROP POLICY IF EXISTS p_deliverables_delete ON deliverables;
 CREATE POLICY p_deliverables_delete ON deliverables FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+
+-- ── deliverable_webhook_events ──
+DROP POLICY IF EXISTS p_deliverable_webhook_events_select ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_select ON deliverable_webhook_events FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_insert ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_insert ON deliverable_webhook_events FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_update ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_update ON deliverable_webhook_events FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_delete ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_delete ON deliverable_webhook_events FOR DELETE
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 
 -- ── delivery_outbox ──
