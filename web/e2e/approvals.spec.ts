@@ -95,8 +95,17 @@ test.describe("审批：发起 → 列表 → 详情 → 同意", () => {
       timeout: 10_000,
     });
 
-    // 同意（详情页动作）
+    // 同意只打开确认弹窗；必须在弹窗内二次确认，并等待真实 POST 成功。
     await page.getByRole("button", { name: "同意" }).click();
+    const approvalResponsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes("/approvals/instances/") &&
+        response.url().endsWith("/approve") &&
+        response.request().method() === "POST",
+    );
+    await page.getByRole("dialog").getByRole("button", { name: "确认", exact: true }).click();
+    const approvalResponse = await approvalResponsePromise;
+    expect(approvalResponse.status()).toBe(200);
     await expect(page.getByText("已通过").filter({ visible: true }).first()).toBeVisible({
       timeout: 15_000,
     });

@@ -406,9 +406,10 @@ deploy/
 ## 12. Staging：sidecar 同栈与备份恢复
 
 Staging 复用根 compose + `deploy/docker-compose.staging.yml`，不改生产 overlay。
-`NEXUSLOOM_DATA_DIR` 与 `BACKUP_DIR` 必须是**显式绝对路径**，不能随
-`--project-directory` 改变而换账。密钥只放 `deploy/.env.staging`（已被忽略），模板为
-`deploy/.env.staging.example`。
+`COMPOSE_PROJECT_NAME` 在模板中固定为 `corps-staging`，`NEXUSLOOM_DATA_DIR` 与
+`BACKUP_DIR` 必须是**显式绝对路径**：三者都不能随 worktree/`--project-directory`
+改变而另建一套容器或换账。既有环境改名前应沿用原项目名，禁止直接重复 `up`。
+密钥只放 `deploy/.env.staging`（已被忽略），模板为 `deploy/.env.staging.example`。
 
 ```bash
 cp deploy/.env.staging.example deploy/.env.staging
@@ -419,6 +420,10 @@ bash deploy/scripts/staging-smoke.sh          # app DB + sidecar + outbox cron �
 ```
 
 LiveKit 默认不启动；只有音视频验收才显式加 `--profile livekit` 并配置独立密钥与端口。
+若验收 app 内的 AI 助理等生成功能，除 sidecar 的 `DEEPSEEK_API_URL` 外，还要配置
+`DEEPSEEK_BASE_URL` 与 `DEEPSEEK_API_KEY`；app 和 Python sidecar 的 URL 变量名不同。
+cron 仅以 root 加载按用户名区分的 spool，实际 HTTP 任务以 `nextjs` 执行；crontab
+保留 `${CRON_SECRET}` 变量名，密钥在执行时从环境展开，不写明文到 spool 或日志。
 
 sidecar 的任务/审批/成本 SQLite 库（含 WAL）、交付文件、checkpoint、日志、版本与备份
 统一落在 `${NEXUSLOOM_DATA_DIR}` 下，不能只备 `data/` 里的输入文件。启动脚本会通过
