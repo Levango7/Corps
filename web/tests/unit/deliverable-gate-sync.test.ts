@@ -9,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   readDecision: vi.fn(),
   outboxCreate: vi.fn(),
   outboxFindUnique: vi.fn(),
+  deliverableFindFirst: vi.fn(),
+  deliverableUpdateMany: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/nexusloom", () => ({
@@ -45,7 +47,10 @@ describe("deliverable gate sync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     const tx = {
-      deliverable: { update: vi.fn().mockResolvedValue({}) },
+      deliverable: {
+        findFirst: mocks.deliverableFindFirst.mockResolvedValue({ status: "running" }),
+        updateMany: mocks.deliverableUpdateMany.mockResolvedValue({ count: 1 }),
+      },
       deliveryOutbox: {
         findUnique: mocks.outboxFindUnique.mockResolvedValue(null),
         create: mocks.outboxCreate.mockResolvedValue({}),
@@ -137,6 +142,61 @@ describe("deliverable gate sync", () => {
       data: expect.objectContaining({ kind: "approve", taskId: "task-1" }),
     });
     expect(mocks.approveLoomTask).not.toHaveBeenCalled();
+  });
+
+  it("库内已是终态时不接受 sidecar 的旧 running 投影", async () => {
+    mocks.deliverableFindFirst.mockResolvedValue({ status: "done" });
+    mocks.getLoomTask.mockResolvedValue({
+      id: "task-1",
+      status: "running",
+      pipeline: "docgen",
+      created_at: null,
+      finished_at: null,
+      error: null,
+      result: {},
+      output_path: null,
+      output_content: null,
+      awaiting_approval: null,
+    });
+
+    const result = await syncDeliverableFromLoom({ wid: "wid-1", userId: "user-1", row: baseRow });
+
+    expect(result.status).toBe("done");
+    expect(mocks.deliverableUpdateMany).not.toHaveBeenCalled();
+    expect(mocks.ensureGate).not.toHaveBeenCalled();
+  });
+
+  it("读取后并发写入终态时条件更新失败，不覆盖终态也不生产 outbox", async () => {
+    mocks.deliverableFindFirst
+      .mockResolvedValueOnce({ status: "running" })
+      .mockResolvedValueOnce({ status: "cancelled" });
+    mocks.deliverableUpdateMany.mockResolvedValue({ count: 0 });
+    mocks.getLoomTask.mockResolvedValue({
+      id: "task-1",
+      status: "running",
+      pipeline: "docgen",
+      created_at: null,
+      finished_at: null,
+      error: null,
+      result: {},
+      output_path: null,
+      output_content: null,
+      awaiting_approval: null,
+    });
+
+    const result = await syncDeliverableFromLoom({ wid: "wid-1", userId: "user-1", row: baseRow });
+
+    expect(result.status).toBe("cancelled");
+    expect(mocks.deliverableUpdateMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({
+          id: "deliverable-1",
+          workspaceId: "wid-1",
+          status: { notIn: ["done", "completed", "failed", "error", "cancelled"] },
+        }),
+      }),
+    );
+    expect(mocks.outboxCreate).not.toHaveBeenCalled();
   });
 
   it("普通完成任务不创建审批，也不会触发闸门放行", async () => {

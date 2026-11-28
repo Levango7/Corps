@@ -1,8 +1,8 @@
 -- corps 数据库 schema（由 pg_dump --schema-only 生成 + RLS 层来自 rls-activate.sql）
--- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
+-- 生成时间: 2026-11-27（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261126120000_add_delivery_outbox（105 表，含 2026-09-04 后新增的 78 张表与 mails.uid）
+-- 对应迁移: 20261127000001_add_deliverable_reconciliation（107 表，含 2026-09-04 后新增的 80 张表与 mails.uid）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -6081,8 +6081,113 @@ ALTER TABLE ONLY public.yjs_persistence
 \unrestrict hnIhb0c8aofcsgw03uvnsIZK6f9sIGcMgpeDZQtdnCaBnKdWX7jhFdFllcjJ4O0
 
 
+--
+-- Name: deliverable_webhook_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deliverable_webhook_events (
+    workspace_id uuid NOT NULL,
+    event_key character varying(200) NOT NULL,
+    deliverable_id uuid NOT NULL,
+    task_id character varying(64) NOT NULL,
+    fingerprint character varying(64) NOT NULL,
+    status character varying(20) NOT NULL,
+    received_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE ONLY public.deliverable_webhook_events FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: deliverable_webhook_events deliverable_webhook_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_webhook_events
+    ADD CONSTRAINT deliverable_webhook_events_pkey PRIMARY KEY (workspace_id, event_key);
+
+
+--
+-- Name: deliverable_webhook_events_workspace_id_task_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deliverable_webhook_events_workspace_id_task_id_idx ON public.deliverable_webhook_events USING btree (workspace_id, task_id);
+
+
+--
+-- Name: deliverable_webhook_events deliverable_webhook_events_deliverable_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_webhook_events
+    ADD CONSTRAINT deliverable_webhook_events_deliverable_id_fkey FOREIGN KEY (deliverable_id) REFERENCES public.deliverables(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+
+--
+-- Name: deliverable_webhook_events deliverable_webhook_events_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_webhook_events
+    ADD CONSTRAINT deliverable_webhook_events_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+
+--
+-- Name: deliverable_reconciliation_audit; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.deliverable_reconciliation_audit (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    deliverable_id uuid NOT NULL,
+    task_id character varying(64) NOT NULL,
+    reason character varying(20) NOT NULL,
+    attempt integer NOT NULL,
+    result character varying(20) NOT NULL,
+    error_code character varying(50),
+    created_at timestamp(6) with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
+);
+
+ALTER TABLE ONLY public.deliverable_reconciliation_audit FORCE ROW LEVEL SECURITY;
+
+
+--
+-- Name: deliverable_reconciliation_audit deliverable_reconciliation_audit_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_reconciliation_audit
+    ADD CONSTRAINT deliverable_reconciliation_audit_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: deliverable_reconciliation_audit_deliverable_id_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deliverable_reconciliation_audit_deliverable_id_created_at_idx ON public.deliverable_reconciliation_audit USING btree (deliverable_id, created_at);
+
+
+--
+-- Name: deliverable_reconciliation_audit_workspace_id_created_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX deliverable_reconciliation_audit_workspace_id_created_at_idx ON public.deliverable_reconciliation_audit USING btree (workspace_id, created_at);
+
+
+--
+-- Name: deliverable_reconciliation_audit deliverable_reconciliation_audit_deliverable_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_reconciliation_audit
+    ADD CONSTRAINT deliverable_reconciliation_audit_deliverable_id_fkey FOREIGN KEY (deliverable_id) REFERENCES public.deliverables(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+
+--
+-- Name: deliverable_reconciliation_audit deliverable_reconciliation_audit_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.deliverable_reconciliation_audit
+    ADD CONSTRAINT deliverable_reconciliation_audit_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+
 -- ============================================================================
--- RLS 激活与策略（来自 db/rls-activate.sql，2026-11-12 同步版）
+-- RLS 激活与策略（来自 db/rls-activate.sql，2026-11-27 同步版）
 -- ============================================================================
 
 -- ===========================================================================
@@ -26785,7 +26890,9 @@ CREATE TABLE public.deliverables (
     approval_note text,
     approved_by uuid,
     approved_at timestamp(6) with time zone,
-    approval_instance_id uuid
+    approval_instance_id uuid,
+    reconcile_attempts integer DEFAULT 0 NOT NULL,
+    next_reconcile_at timestamp(6) with time zone
 );
 
 ALTER TABLE ONLY public.deliverables FORCE ROW LEVEL SECURITY;
@@ -32881,7 +32988,9 @@ CREATE TABLE public.deliverables (
     approval_note text,
     approved_by uuid,
     approved_at timestamp(6) with time zone,
-    approval_instance_id uuid
+    approval_instance_id uuid,
+    reconcile_attempts integer DEFAULT 0 NOT NULL,
+    next_reconcile_at timestamp(6) with time zone
 );
 
 ALTER TABLE ONLY public.deliverables FORCE ROW LEVEL SECURITY;

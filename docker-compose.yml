@@ -173,6 +173,7 @@ services:
       # 交付 Webhook：生产必须配置密钥；无密钥仅允许显式开发开关的本机模式
       DELIVERABLE_WEBHOOK_SECRET: ${DELIVERABLE_WEBHOOK_SECRET:-}
       DELIVERABLE_WEBHOOK_ALLOW_INSECURE_DEV: ${DELIVERABLE_WEBHOOK_ALLOW_INSECURE_DEV:-false}
+      DELIVERABLE_RECONCILE_STALE_MS: ${DELIVERABLE_RECONCILE_STALE_MS:-300000}
       # 日历集成（可选；CALENDAR_CRYPTO_KEY 生产必填——见 web/lib/crypto.ts，
       # 缺失时生产启动即抛错；其余未配置时设置页隐藏连接入口）
       CALENDAR_CRYPTO_KEY: ${CALENDAR_CRYPTO_KEY:-}
