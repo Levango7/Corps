@@ -191,7 +191,7 @@ describe("decision execution sources", () => {
   it("astral 字符按码点截断，截断事实与字符数保持一致", async () => {
     mocks.findMinutes.mockResolvedValue({
       ...meetingRow,
-      content: "😀".repeat(7_000),
+      content: "𠀀".repeat(7_000),
       actionItems: [],
       attendees: [],
     });
