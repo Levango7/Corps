@@ -3332,6 +3332,31 @@
       "submitApproval": "送审",
       "pendingApproval": "待审批",
       "approvalInstanceLink": "查看审批"
+    },
+    "execution": {
+      "title": "决策执行",
+      "subtitle": "一次委托，自动形成决策文档、分配任务并通知成员，全程可追溯、可撤销。",
+      "inputLabel": "委托任务",
+      "inputPlaceholder": "例：整理本项目复盘，形成决策文档，并把后续任务分配给相关成员",
+      "start": "开始执行",
+      "starting": "正在创建执行计划…",
+      "listTitle": "执行记录",
+      "refresh": "刷新",
+      "empty": "还没有执行委托",
+      "loading": "加载中…",
+      "error": "执行加载失败",
+      "statusPending": "待执行",
+      "statusProcessing": "执行中",
+      "statusDone": "已完成",
+      "statusDeadLetter": "执行失败",
+      "statusRolledBack": "已撤销",
+      "documentLink": "决策文档",
+      "taskLink": "后续任务",
+      "notificationSent": "已通知成员",
+      "rollback": "撤销本次执行",
+      "rollbackConfirm": "确认撤销本委托创建的文档、任务和通知？已被编辑的产物不会被删除。",
+      "tokens": "token：{input} + {output}",
+      "evidenceNote": "执行结果以数据库中的文档、任务和通知为证，不以聊天文本代替交付。"
     }
   },
   "doc": {

@@ -118,6 +118,30 @@ export async function executeAiActions(
   }
 }
 
+/** 决策执行专用：任一动作失败都抛错并回滚整笔，禁止部分成功后伪装完成。
+ * 与兼容旧编排的 executeAiActions 分开，避免改变既有 API 的返回语义。
+ */
+export async function executeAiActionsStrict(
+  wid: string,
+  userId: string,
+  actions: AiAction[],
+): Promise<AiActionResult[]> {
+  if (actions.length === 0) throw new Error("empty execution plan");
+  return runWithWorkspace(
+    wid,
+    async (tx) => {
+      const results: AiActionResult[] = [];
+      for (const action of actions) {
+        const result = await executeAction(tx, wid, userId, action);
+        if (!result.success) throw new Error(result.error ?? "execution action failed");
+        results.push(result);
+      }
+      return results;
+    },
+    userId,
+  );
+}
+
 /** 单个操作的执行逻辑（在事务 tx 内，可能抛异常） */
 async function executeAction(
   tx: Tx,

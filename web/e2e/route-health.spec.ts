@@ -52,7 +52,7 @@ import { registerAndLogin } from "./helpers";
 
 test.setTimeout(600_000);
 
-/** 静态路由清单（36 条，生成方式见文件头注释）。 */
+/** 静态路由清单（37 条，生成方式见文件头注释）。 */
 const WORKSPACE_ROUTES: readonly string[] = [
   "/",
   "/ai-tools",
@@ -62,6 +62,7 @@ const WORKSPACE_ROUTES: readonly string[] = [
   "/announcements",
   "/approvals",
   "/assistant",
+  "/assistant/chat",
   "/billing",
   "/board",
   "/calendar",
@@ -115,7 +116,7 @@ test.describe("路由健康门禁", () => {
   const uniqueEmail = () =>
     "e2e-route-health-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8) + "@e2e.local";
 
-  test("默认视口：36 条静态路由无错误边界 / 无未捕获异常 / 无 MISSING_MESSAGE", async ({
+  test("默认视口：37 条静态路由无错误边界 / 无未捕获异常 / 无 MISSING_MESSAGE", async ({
     page,
   }) => {
     const wid = await registerAndLogin(page, uniqueEmail());
@@ -178,7 +179,7 @@ test.describe("路由健康门禁", () => {
    * 上面那轮跑在 Playwright 默认视口（playwright.config.ts 用
    * devices["Desktop Chrome"] = 1280x720），**纯响应式缺陷在该宽度下完全不暴露**：
    * 工作区顶栏右簇在 375px 下越界 17.5px（scrollWidth=393 vs clientWidth=375），
-   * 而 1280 下溢出 0px——1280 那一轮跑完整整 36 条路由都没发现它。
+   * 而 1280 下溢出 0px——1280 那一轮跑完整整 37 条路由都没发现它。
    *
    * 768 格外重要：它是 md 断点本身（layout.tsx 的桌面搜索按钮在 768 这一行
    * 从 hidden 切到 md:flex），是布局行为发生切换的那一行，最可能出问题，
@@ -187,7 +188,7 @@ test.describe("路由健康门禁", () => {
    * 只断言溢出与错误边界两项：MISSING_MESSAGE / pageerror 与视口无关，
    * 已被上一轮覆盖。
    */
-  test("四视口矩阵：无横向溢出 / 无错误边界（36 条静态路由 × 375/768/1280/1920）", async ({
+  test("四视口矩阵：无横向溢出 / 无错误边界（37 条静态路由 × 375/768/1280/1920）", async ({
     page,
   }) => {
     const wid = await registerAndLogin(page, uniqueEmail());
