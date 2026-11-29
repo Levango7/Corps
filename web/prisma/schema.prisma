@@ -2617,6 +2617,7 @@ model AgentExecution {
   actorId       String    @map("actor_id") @db.Uuid
   input         String    @db.Text
   plan          Json
+  sources       Json      @default("[]") @map("sources") @db.JsonB
   results       Json?
   status        String    @default("pending") @db.VarChar(20)
   attempts      Int       @default(0)

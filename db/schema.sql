@@ -2,7 +2,7 @@
 -- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261129010000_add_agent_executions（106 表，含决策执行委托与 RLS 策略）
+-- 对应迁移: 20261130010000_add_agent_execution_sources（106 表，含决策执行委托与 RLS 策略）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -38126,6 +38126,7 @@ CREATE TABLE public.agent_executions (
     actor_id uuid NOT NULL,
     input text NOT NULL,
     plan jsonb NOT NULL,
+    sources jsonb DEFAULT '[]'::jsonb NOT NULL,
     results jsonb,
     status character varying(20) DEFAULT 'pending'::character varying NOT NULL,
     attempts integer DEFAULT 0 NOT NULL,

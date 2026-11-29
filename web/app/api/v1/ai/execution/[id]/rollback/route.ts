@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { getUserId, unauthorizedResponse } from "@/lib/ai/shared";
-import { getWorkspaceContextV2 } from "@/lib/auth";
+import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { requirePermission } from "@/lib/permissions";
 import { apiMsg } from "@/lib/api-messages";
@@ -46,6 +46,19 @@ async function postAgentExecutionRollback(
   ] as const) {
     const denied = await requirePermission(ctx, module, action, req);
     if (denied) return denied;
+  }
+  const isPrivileged = ctx.member.role === "owner" || ctx.member.role === "admin";
+  const target = await runWithWorkspace(body.wid, async (tx) =>
+    tx.agentExecution.findFirst({
+      where: { id, workspaceId: body.wid },
+      select: { actorId: true },
+    }),
+  );
+  if (!target || (!isPrivileged && target.actorId !== ctx.payload.sub)) {
+    return NextResponse.json(
+      { code: 404, message: apiMsg(req, "itemNotFound"), data: null },
+      { status: 404 },
+    );
   }
   try {
     const data = await rollbackAgentExecution(body.wid, id, ctx.payload.sub);

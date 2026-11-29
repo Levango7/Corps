@@ -10342,7 +10342,11 @@ paths:
     get:
       tags: [ai]
       summary: List decision execution delegations
-      description: Returns the caller's workspace execution records, newest first. Read-only and workspace scoped.
+      description: >-
+        Returns execution records newest first. owner/admin see the whole
+        workspace for audit; every other role sees only executions they created.
+        Execution records contain decision document bodies and are not a
+        workspace-wide feed.
       operationId: listAgentExecutions
       parameters:
         - $ref: '#/components/parameters/WidQuery'
@@ -10357,10 +10361,13 @@ paths:
       tags: [ai]
       summary: Create and autonomously execute a decision delegation
       description: >-
-        Body { wid, delegationId, input }. The model only creates a restricted
-        plan (decision document, assigned task and internal notification). The
-        deterministic worker executes it inside RLS with strict member validation,
-        token budgets, idempotency and atomic rollback on failure.
+        Body { wid, delegationId, input, sources? }. Each source is a server-read
+        reference to meeting minutes or a document, never client-supplied text.
+        The model only creates a restricted plan (decision document, assigned task
+        and internal notification). Source visibility is checked before any model
+        call, metadata/hashes are retained for audit, and the deterministic worker
+        executes inside RLS with strict member validation, token budgets,
+        idempotency and atomic rollback on failure.
       operationId: createAgentExecution
       requestBody:
         required: true
@@ -10373,6 +10380,18 @@ paths:
                 wid: { type: string, format: uuid }
                 delegationId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
                 input: { type: string, minLength: 1, maxLength: 2000 }
+                sources:
+                  type: array
+                  maxItems: 3
+                  description: Ordered material references; the server assigns [S1]…[Sn].
+                  items:
+                    type: object
+                    required: [type, id]
+                    properties:
+                      type:
+                        type: string
+                        enum: [meeting_minutes, document]
+                      id: { type: string, format: uuid }
       responses:
         '200':
           description: Existing or newly created execution record
@@ -10390,8 +10409,10 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '409':
+          description: delegationId already belongs to another actor's execution
         '422':
-          description: Plan does not satisfy the execution contract or recipient membership
+          description: A selected source is unreadable, or the plan does not satisfy the execution contract or recipient membership
         '429':
           description: Model token budget exceeded
         '500':
@@ -10417,7 +10438,7 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
-          description: Execution not found in this workspace
+          description: Execution not found, not in this workspace, or not visible to this non-admin actor
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/execution/{id}/rollback:
@@ -10428,6 +10449,7 @@ paths:
         Deletes only artifacts created by this execution and still unchanged.
         Any edited document or progressed/changed task causes a 409 and no partial
         deletion. Notifications are deleted only in the same atomic rollback.
+        Only the delegating actor or an owner/admin may roll back an execution.
       operationId: rollbackAgentExecution
       parameters:
         - name: id
