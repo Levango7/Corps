@@ -50,7 +50,11 @@ export function assertExecutionPlan(plan: OrchestrationPlan): AiAction[] {
   if (withNotification.length > EXECUTION_MAX_ACTIONS) {
     throw new ExecutionPlanError("execution action count exceeds the allowed maximum");
   }
-  return withNotification;
+  // 文档作者是服务端拥有的授权字段：执行器会默认使用发起人。
+  // 模型即使被材料注入，也不能把私有决策文档署到其他成员名下。
+  return withNotification.map((action) =>
+    action.type === "createDocument" ? { ...action, authorId: undefined } : action,
+  );
 }
 
 /** 将模型常用的邮箱/邮箱本地部分规范为当前工作区成员 UUID。

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import AgentExecutionPanel from "@/components/ai/AgentExecutionPanel";
 
 const mocks = vi.hoisted(() => ({ api: vi.fn() }));
@@ -34,13 +34,32 @@ const base = {
   finishedAt: null,
 };
 
+function mockApi(options: {
+  items?: Array<Record<string, unknown>>;
+  minutes?: Array<Record<string, unknown>>;
+  documents?: Array<Record<string, unknown>>;
+}) {
+  mocks.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+    if (path.includes("/meeting-minutes")) return { items: options.minutes ?? [] };
+    if (path.includes("/documents")) return { items: options.documents ?? [] };
+    if (path === "/api/v1/ai/execution" && init?.method === "POST") {
+      return {
+        ...base,
+        status: "pending",
+        sources: [],
+      };
+    }
+    return { items: options.items ?? [] };
+  });
+}
+
 describe("AgentExecutionPanel", () => {
   beforeEach(() => {
     vi.resetAllMocks();
   });
 
   it("完成态显示真实产物链接", async () => {
-    mocks.api.mockResolvedValue({ items: [{ ...base, status: "done" }] });
+    mockApi({ items: [{ ...base, status: "done" }] });
     render(<AgentExecutionPanel wid="wid-1" />);
     expect(await screen.findByRole("link", { name: "documentLink" })).toHaveAttribute(
       "href",
@@ -53,10 +72,67 @@ describe("AgentExecutionPanel", () => {
   });
 
   it("撤销后保留历史但不保留已删除产物链接", async () => {
-    mocks.api.mockResolvedValue({ items: [{ ...base, status: "rolled_back" }] });
+    mockApi({ items: [{ ...base, status: "rolled_back" }] });
     render(<AgentExecutionPanel wid="wid-1" />);
     await waitFor(() => expect(screen.getByText("statusRolledBack")).toBeInTheDocument());
     expect(screen.queryByRole("link", { name: "documentLink" })).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "taskLink" })).not.toBeInTheDocument();
+  });
+
+  it("选择真实会议纪要后提交 sources，而不是只提交自然语言", async () => {
+    mockApi({
+      minutes: [{ id: "minutes-1", title: "季度复盘", updatedAt: "2026-11-30T08:00:00.000Z" }],
+      documents: [{ id: "doc-9", title: "支付总结", updatedAt: "2026-11-29T08:00:00.000Z" }],
+    });
+    render(<AgentExecutionPanel wid="wid-1" />);
+    const meeting = await screen.findByRole("checkbox", {
+      name: "sourceMeetingMinutes: 季度复盘",
+    });
+    fireEvent.click(meeting);
+    fireEvent.change(screen.getByLabelText("inputLabel"), {
+      target: { value: "根据复盘形成决策" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "start" }));
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/v1/ai/execution",
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    const post = mocks.api.mock.calls.find(
+      ([path, init]) =>
+        path === "/api/v1/ai/execution" &&
+        (init as { method?: string } | undefined)?.method === "POST",
+    );
+    expect(post).toBeDefined();
+    const payload = JSON.parse((post?.[1] as { body: string }).body);
+    expect(payload.sources).toEqual([{ type: "meeting_minutes", id: "minutes-1" }]);
+    expect(payload.input).toBe("根据复盘形成决策");
+  });
+
+  it("执行记录显示服务端保存的来源链接", async () => {
+    mockApi({
+      items: [
+        {
+          ...base,
+          status: "done",
+          sources: [
+            {
+              type: "document",
+              id: "doc-9",
+              title: "支付总结",
+              updatedAt: "2026-11-30T08:00:00.000Z",
+              truncated: false,
+            },
+          ],
+        },
+      ],
+    });
+    render(<AgentExecutionPanel wid="wid-1" />);
+    expect(await screen.findByRole("link", { name: "[S1] 支付总结" })).toHaveAttribute(
+      "href",
+      "/w/wid-1/documents/doc-9",
+    );
   });
 });

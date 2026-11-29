@@ -32,8 +32,15 @@ async function getAgentExecution(
     );
   }
   if (!ctx.ok) return authFailure(ctx, req);
+  const isPrivileged = ctx.member.role === "owner" || ctx.member.role === "admin";
   const item = await runWithWorkspace(wid, async (tx) =>
-    tx.agentExecution.findFirst({ where: { id, workspaceId: wid } }),
+    tx.agentExecution.findFirst({
+      where: {
+        id,
+        workspaceId: wid,
+        ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
+      },
+    }),
   );
   if (!item) {
     return NextResponse.json(

@@ -14,6 +14,8 @@ import { buildAiContext, type AiContextScope } from "@/lib/ai/context";
 import { executeAiActions, type AiAction, type AiActionResult } from "@/lib/ai/executor";
 import { runWithWorkspace } from "@/lib/auth";
 import {
+  buildDecisionExecutionSystemPrompt,
+  buildDecisionExecutionUserPrompt,
   buildOrchestrationSystemPrompt,
   buildOrchestrationUserPrompt,
 } from "@/lib/ai/prompts/orchestration";
@@ -35,6 +37,13 @@ export interface OrchestrationPlan {
 export interface OrchestrationWithUsage {
   plan: OrchestrationPlan | null;
   usage?: { inputTokens: number; outputTokens: number };
+}
+
+export interface SuggestOrchestrationOptions {
+  /** execution 模式使用专用系统提示词，限制为决策文档/任务/通知。 */
+  mode?: "advisory" | "execution";
+  /** 已由服务端读取并截断的材料提示，不来自客户端。 */
+  sourcesMarkdown?: string;
 }
 
 /**
@@ -65,6 +74,28 @@ export const ORCHESTRATION_SCOPES: AiContextScope[] = [
   "okr:at:risk",
   "approvals:overdue",
   "im:unread",
+  "members:active",
+];
+
+/**
+ * 决策执行只取与决策和派发直接相关的工作区事实。
+ *
+ * 刻意不读取最近文档、IM、wiki 等通用摘要：这些 scope 会绕过文档级可见性，
+ * 把一个无关成员的私有内容带进第三方模型；指定材料已经由服务端逐条鉴权。
+ */
+export const DECISION_EXECUTION_SCOPES: AiContextScope[] = [
+  "tasks:completed:today",
+  "tasks:created:today",
+  "tasks:blocked",
+  "tasks:overdue",
+  "tasks:high:priority",
+  "meetings:today",
+  "meetings:upcoming",
+  "okr:progress",
+  "okr:at:risk",
+  "approvals:pending",
+  "approvals:overdue",
+  "decisions:recent",
   "members:active",
 ];
 
@@ -256,13 +287,29 @@ export async function suggestOrchestrationWithUsage(
   wid: string,
   userId: string,
   userRequest?: string,
+  options: SuggestOrchestrationOptions = {},
 ): Promise<OrchestrationWithUsage> {
-  // 1) 在 RLS 事务内聚合全量上下文
+  const executionMode = options.mode === "execution";
+
+  // 1) 在 RLS 事务内聚合上下文；执行模式只取与决策/派发相关的 scopes。
+  const scopes = executionMode ? DECISION_EXECUTION_SCOPES : ORCHESTRATION_SCOPES;
   const context = await runWithWorkspace(
     wid,
-    (tx) => buildAiContext(wid, userId, ORCHESTRATION_SCOPES, tx),
+    (tx) => buildAiContext(wid, userId, scopes, tx),
     userId,
   );
+
+  const systemPrompt = executionMode
+    ? buildDecisionExecutionSystemPrompt(Boolean(options.sourcesMarkdown))
+    : buildOrchestrationSystemPrompt();
+  const prompt = executionMode
+    ? buildDecisionExecutionUserPrompt(
+        context,
+        userRequest ?? "",
+        options.sourcesMarkdown ?? "",
+        userId,
+      )
+    : buildOrchestrationUserPrompt(context, userRequest);
 
   // 2) LLM 生成联动方案（非流式，推理模型）
   //    try-catch 包裹：LLM 调用可能因网络/限流/模型异常失败，catch 记录错误并
@@ -272,8 +319,8 @@ export async function suggestOrchestrationWithUsage(
     llmResult = await callLLM("orchestrate:suggest", { reasoner: true }, (model, signal) =>
       generateText({
         model,
-        system: withCoT(buildOrchestrationSystemPrompt(), model),
-        prompt: buildOrchestrationUserPrompt(context, userRequest),
+        system: withCoT(systemPrompt, model),
+        prompt,
         abortSignal: signal,
       }),
     );

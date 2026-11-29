@@ -50,6 +50,23 @@ describe("decision execution plan", () => {
     ).toThrow("requires an assigned task");
   });
 
+  it("文档作者是服务端字段，模型指定的 authorId 必须被清除", () => {
+    const actions = assertExecutionPlan({
+      ...basePlan,
+      actions: [
+        {
+          type: "createDocument",
+          title: "决策文档",
+          markdown: "# 决策",
+          authorId: "member-2",
+        },
+        basePlan.actions[1]!,
+      ],
+    });
+    const document = actions[0] as Extract<AiAction, { type: "createDocument" }>;
+    expect(document.authorId).toBeUndefined();
+  });
+
   it("任何非白名单动作都不能进入执行器", () => {
     expect(() =>
       assertExecutionPlan({
