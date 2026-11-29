@@ -59,7 +59,7 @@ test.describe("真实 AI 交互契约（显式启用模型）", () => {
     const wid = await registerAndLogin(page, uniqueEmail("e2e-real-assistant"), "E2E真实助理");
     const prompt = "请只回复四个字：验收通过";
 
-    await page.goto(`/w/${wid}/assistant`);
+    await page.goto(`/w/${wid}/assistant/chat`);
     await page.getByPlaceholder("输入你的需求...").fill(prompt);
     const responsePromise = page.waitForResponse(
       (response) =>
@@ -90,7 +90,7 @@ test.describe("真实 AI 交互契约（显式启用模型）", () => {
 test("AI 输入边界：纯空白不能提交", async ({ page }) => {
   const wid = await registerAndLogin(page, uniqueEmail("e2e-ai-blank"), "E2E输入边界");
 
-  await page.goto(`/w/${wid}/assistant`);
+  await page.goto(`/w/${wid}/assistant/chat`);
   const send = page.getByRole("button", { name: "发送", exact: true });
   await expect(send).toBeDisabled();
   await page.getByPlaceholder("输入你的需求...").fill("   ");

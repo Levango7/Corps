@@ -13,6 +13,7 @@
 #
 app/api/[...path]/route.ts
 app/api/auth/[...all]/route.ts
+app/api/cron/agent-execution/route.ts
 app/api/cron/ai-push-runner/route.ts
 app/api/cron/ai-push-web/route.ts
 app/api/cron/calendar-reconcile/route.ts
@@ -51,6 +52,8 @@ app/api/v1/ai/deliverables/[id]/download/route.ts
 app/api/v1/ai/deliverables/[id]/submit-approval/route.ts
 app/api/v1/ai/deliverables/webhook/route.ts
 app/api/v1/ai/doc-qa/route.ts
+app/api/v1/ai/execution/[id]/rollback/route.ts
+app/api/v1/ai/execution/[id]/route.ts
 app/api/v1/ai/feedback/route.ts
 app/api/v1/ai/follow-up-suggestions/route.ts
 app/api/v1/ai/format/route.ts
@@ -303,4 +306,5 @@ app/api/v1/workspaces/[wid]/workflows/[wfid]/route.ts
 app/api/v1/workspaces/[wid]/workflows/route.ts
 app/api/v1/workspaces/route.ts
 components/board-parts.tsx
+lib/ai/execution/store.ts
 lib/i18n-navigation.ts

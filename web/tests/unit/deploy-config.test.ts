@@ -100,10 +100,11 @@ describe("docker-compose cron 调度服务（阶段3：compose 编排内置调�
     expect(depBlock).toMatch(/condition:\s*service_healthy/);
   });
 
-  it("cron 透传 CRON_SECRET 与 CRON_TZ", () => {
+  it("cron 透传 CRON_SECRET、CRON_TZ 与可覆盖 APP_HOST", () => {
     const cron = serviceBlock("cron");
     expect(cron).toMatch(/CRON_SECRET:\s*\$\{CRON_SECRET:-\}/);
     expect(cron).toMatch(/CRON_TZ:\s*\$\{CRON_TZ:-UTC\}/);
+    expect(cron).toMatch(/APP_HOST:\s*\$\{APP_HOST:-app:3000\}/);
   });
 
   it(".env.example 含 CRON_TZ 条目（时区可配置）", () => {

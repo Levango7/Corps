@@ -8,7 +8,7 @@ test.describe("AI 助理对话", () => {
     test.setTimeout(180_000);
     const wid = await registerAndLogin(page, uniqueEmail("e2e-as-owner"), "E2E助理工作区");
 
-    await page.goto(`/w/${wid}/assistant`);
+    await page.goto(`/w/${wid}/assistant/chat`);
     await expect(page.getByRole("button", { name: "历史对话" })).toBeVisible({
       timeout: 20_000,
     });

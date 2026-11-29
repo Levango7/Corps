@@ -9,7 +9,7 @@ info:
     row for that workspace, then runs all tenant queries inside a transaction with
     app.workspace_id / app.user_id set (RLS binds at engine level in hardened
     deployments — see db/schema.sql).
-    Coverage: this contract declares 300 paths (updated 2026-11-24). The service also
+    Coverage: this contract declares 303 paths (updated 2026-11-29). The service also
     exposes additional routes that are not yet documented here; the authoritative
     gap list and its drift guard live in scripts/check_api_contract.py and
     scripts/api-contract-baseline.txt. New routes must be added here, or explicitly
@@ -10337,6 +10337,125 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution:
+    get:
+      tags: [ai]
+      summary: List decision execution delegations
+      description: Returns the caller's workspace execution records, newest first. Read-only and workspace scoped.
+      operationId: listAgentExecutions
+      parameters:
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Execution list envelope
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [ai]
+      summary: Create and autonomously execute a decision delegation
+      description: >-
+        Body { wid, delegationId, input }. The model only creates a restricted
+        plan (decision document, assigned task and internal notification). The
+        deterministic worker executes it inside RLS with strict member validation,
+        token budgets, idempotency and atomic rollback on failure.
+      operationId: createAgentExecution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid, delegationId, input]
+              properties:
+                wid: { type: string, format: uuid }
+                delegationId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+                input: { type: string, minLength: 1, maxLength: 2000 }
+      responses:
+        '200':
+          description: Existing or newly created execution record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { type: object, additionalProperties: true }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          description: Plan does not satisfy the execution contract or recipient membership
+        '429':
+          description: Model token budget exceeded
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          description: Model output could not be parsed into a valid execution plan
+  /api/v1/ai/execution/{id}:
+    get:
+      tags: [ai]
+      summary: Get a decision execution record with evidence
+      operationId: getAgentExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Execution detail including plan, result artifact ids, tokens and status
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Execution not found in this workspace
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/{id}/rollback:
+    post:
+      tags: [ai]
+      summary: Roll back pristine artifacts created by a decision execution
+      description: >-
+        Deletes only artifacts created by this execution and still unchanged.
+        Any edited document or progressed/changed task causes a 409 and no partial
+        deletion. Notifications are deleted only in the same atomic rollback.
+      operationId: rollbackAgentExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/WidQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid]
+              properties:
+                wid: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Execution marked rolled_back with evidence retained
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Execution not found
+        '409':
+          description: Execution is not reversible or an artifact changed
+        '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/orchestrate:
     patch:

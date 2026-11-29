@@ -56,6 +56,8 @@ cat > "${CRONTAB_FILE}" <<EOF
 */15 * * * * wget -qO- --server-response --header="Authorization: Bearer \${CRON_SECRET}" "http://${APP_HOST}/api/cron/ai-push-web" 2>&1 | tail -1# 日历同步对账：每周日 05:00（对账非实时；reconcile.ts 的过期阈值就是 7 天，更高频无收益）
 0 5 * * 0 wget -qO- --server-response --header="Authorization: Bearer \${CRON_SECRET}" "http://${APP_HOST}/api/cron/calendar-reconcile" 2>&1 | tail -1# 交付 outbox：每分钟有界批处理（租约+条件认领保证多实例/重启不重复决策）
 * * * * * wget -qO- --server-response --header="Authorization: Bearer \${CRON_SECRET}" "http://${APP_HOST}/api/cron/deliverable-outbox" 2>&1 | tail -1
+# 决策执行：每分钟自动完成文档、任务和内部通知，UI 不参与推进
+* * * * * wget -qO- --server-response --header="Authorization: Bearer \${CRON_SECRET}" "http://${APP_HOST}/api/cron/agent-execution" 2>&1 | tail -1
 EOF
 
 # crond 前台运行（-f），解析与任务错误输出到 stderr（docker logs 可见）。

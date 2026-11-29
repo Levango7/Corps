@@ -3332,6 +3332,31 @@
       "submitApproval": "Submit for approval",
       "pendingApproval": "Awaiting approval",
       "approvalInstanceLink": "View approval"
+    },
+    "execution": {
+      "title": "Decision execution",
+      "subtitle": "One delegation creates a decision document, assigns tasks and notifies members, with evidence and rollback.",
+      "inputLabel": "Delegation",
+      "inputPlaceholder": "e.g. Turn this project retrospective into a decision document and assign follow-up tasks",
+      "start": "Start execution",
+      "starting": "Creating execution plan…",
+      "listTitle": "Executions",
+      "refresh": "Refresh",
+      "empty": "No delegations yet",
+      "loading": "Loading…",
+      "error": "Failed to load executions",
+      "statusPending": "Pending",
+      "statusProcessing": "Running",
+      "statusDone": "Done",
+      "statusDeadLetter": "Failed",
+      "statusRolledBack": "Rolled back",
+      "documentLink": "Decision document",
+      "taskLink": "Follow-up task",
+      "notificationSent": "Members notified",
+      "rollback": "Roll back execution",
+      "rollbackConfirm": "Roll back the documents, tasks and notifications created by this delegation? Edited artifacts are never deleted.",
+      "tokens": "Tokens: {input} + {output}",
+      "evidenceNote": "Documents, tasks and notifications in the database are the delivery evidence, not chat text."
     }
   },
   "doc": {

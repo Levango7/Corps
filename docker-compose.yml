@@ -267,6 +267,8 @@ services:
       CRON_SECRET: ${CRON_SECRET:-}
       # 调度时区（可选，默认 UTC；北京时间填 Asia/Shanghai）
       CRON_TZ: ${CRON_TZ:-UTC}
+      # 默认 compose 内网 app；验收/端口分离部署时可显式覆盖，不需改脚本。
+      APP_HOST: ${APP_HOST:-app:3000}
     volumes:
       # 与 app 一致使用源码 LF 干净版，避免镜像内旧入口与当前 compose 配置漂移。
       - ./web/docker/entrypoint-cron.sh:/app/entrypoint-cron.sh:ro
