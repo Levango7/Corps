@@ -190,22 +190,25 @@ export function buildDecisionExecutionUserPrompt(
   sourcesMarkdown: string,
   actorId: string,
 ): string {
-  const contextLimit = sourcesMarkdown ? 6_000 : 12_000;
+  const hasSources = Boolean(sourcesMarkdown);
+  const contextLimit = hasSources ? 6_000 : 12_000;
   const contextTruncated =
     context.length > contextLimit
       ? context.slice(0, contextLimit) + "\n\n[工作区上下文已截断]"
       : context;
-  const sourcesTruncated =
-    sourcesMarkdown.length > 7_000
-      ? sourcesMarkdown.slice(0, 7_000) + "\n\n[材料提示已截断]"
-      : sourcesMarkdown;
 
   const parts = [
     `## 委托人\n\nuserId: ${actorId}`,
     `## 工作区上下文\n\n${contextTruncated || "（无数据）"}`,
   ];
-  if (sourcesTruncated) parts.push(sourcesTruncated);
+  // 材料提示已由 loadExecutionSources 按 6000 码点统一截断；这里不再做第二套
+  // UTF-16 截断，避免提示实际内容与 sources[].includedChars 的审计事实不一致。
+  if (sourcesMarkdown) parts.push(sourcesMarkdown);
   parts.push(`## 委托指令\n\n${userRequest.trim() || "根据所选材料形成决策并安排后续执行。"}`);
-  parts.push("请只基于以上事实形成决策执行方案 JSON，并在文档中标注来源编号。");
+  parts.push(
+    hasSources
+      ? "请只基于以上事实形成决策执行方案 JSON，并在文档中标注来源编号。"
+      : "请只基于以上事实形成决策执行方案 JSON；本次未绑定材料，不得编造或书写来源编号。",
+  );
   return parts.join("\n\n");
 }

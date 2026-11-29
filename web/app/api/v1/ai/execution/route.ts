@@ -26,7 +26,9 @@ import {
 } from "@/lib/ai/execution/plan";
 import {
   appendSourceEvidence,
+  assertCitationRange,
   assertSourceCitations,
+  stripReservedEvidenceSection,
   ExecutionSourceError,
   EXECUTION_MAX_SOURCES,
   EXECUTION_SOURCE_TYPES,
@@ -146,17 +148,29 @@ async function postAgentExecution(req: NextRequest) {
       );
     }
 
+    const sourceCount = sourceBundle.refs.length;
+    assertCitationRange(tracked.plan.summary, sourceCount);
+    assertCitationRange(tracked.plan.reasoning, sourceCount);
     const plannedActions = assertExecutionPlan(tracked.plan);
     for (const action of plannedActions) {
       if (action.type === "createDocument") {
-        assertSourceCitations(action.markdown, sourceBundle.refs.length);
+        assertCitationRange(action.title, sourceCount);
+        assertSourceCitations(action.markdown, sourceCount);
+      } else if (action.type === "createTask") {
+        assertCitationRange(action.title, sourceCount);
+        assertCitationRange(action.description, sourceCount);
+      } else if (action.type === "notify") {
+        assertCitationRange(action.message, sourceCount);
       }
     }
     const actions = plannedActions.map((action) =>
       action.type === "createDocument"
         ? {
             ...action,
-            markdown: appendSourceEvidence(action.markdown, sourceBundle.refs),
+            markdown: appendSourceEvidence(
+              stripReservedEvidenceSection(action.markdown),
+              sourceBundle.refs,
+            ),
           }
         : action,
     );

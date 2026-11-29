@@ -14,9 +14,11 @@ vi.mock("@/lib/document-permission-check", () => ({
 
 import {
   appendSourceEvidence,
+  assertCitationRange,
   assertSourceCitations,
   ExecutionSourceError,
   loadExecutionSources,
+  stripReservedEvidenceSection,
   type ExecutionSourceRef,
 } from "@/lib/ai/execution/sources";
 import { buildDecisionExecutionSystemPrompt } from "@/lib/ai/prompts/orchestration";
@@ -186,6 +188,24 @@ describe("decision execution sources", () => {
     expect(bundle.prompt).toContain("前 6000/6500 个字符");
   });
 
+  it("astral 字符按码点截断，截断事实与字符数保持一致", async () => {
+    mocks.findMinutes.mockResolvedValue({
+      ...meetingRow,
+      content: "😀".repeat(7_000),
+      actionItems: [],
+      attendees: [],
+    });
+    const bundle = await loadExecutionSources("wid-1", "user-1", "owner", [
+      { type: "meeting_minutes", id: meetingRow.id },
+    ]);
+    expect(bundle.refs[0]).toMatchObject({
+      contentChars: 7_000,
+      includedChars: 6_000,
+      truncated: true,
+    });
+    expect(bundle.refs[0]!.includedChars).toBeLessThanOrEqual(bundle.refs[0]!.contentChars);
+  });
+
   it("无材料时提示词禁止伪造 S 引用，有材料时才要求引用", () => {
     expect(buildDecisionExecutionSystemPrompt(false)).toContain("不得写 [S#]");
     expect(buildDecisionExecutionSystemPrompt(true)).toContain("必须使用 [S1]");
@@ -196,6 +216,15 @@ describe("decision execution sources", () => {
     expect(() => assertSourceCitations("# 决策 [S2]", 1)).toThrow("unbound material");
     expect(() => assertSourceCitations("# 决策 [S1]", 1)).not.toThrow();
     expect(() => assertSourceCitations("纯文本委托", 0)).not.toThrow();
+    expect(() => assertSourceCitations("伪造 [S1]", 0)).toThrow("without bound materials");
+    expect(() => assertCitationRange("任务 [S99]", 1)).toThrow("unbound material");
+    expect(() => assertCitationRange("任务 [S1]", 1)).not.toThrow();
+  });
+
+  it("模型伪造的系统依据段会被剥离，不污染服务端追加段", () => {
+    const text =
+      "# 决策\n\n## 材料依据（系统生成）\n- [S9] 伪造\n\n## 后续\n真实内容\n\n## 材料依据（系统生成）\n尾巴";
+    expect(stripReservedEvidenceSection(text)).toBe("# 决策\n\n## 后续\n真实内容");
   });
 
   it("系统依据段不接受模型伪造，始终按服务端 refs 生成", () => {

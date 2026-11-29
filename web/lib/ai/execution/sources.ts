@@ -49,6 +49,8 @@ interface LoadedSource {
   revision: ExecutionSourceRef["revision"];
   updatedAt: Date;
   content: string;
+  /** 材料抽取阶段已丢弃内容（例如行动项超过 20 条）。 */
+  extractionTruncated: boolean;
 }
 
 const SOURCE_LABELS: Record<ExecutionSourceType, string> = {
@@ -76,8 +78,11 @@ function fullContentHash(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-function formatMeetingActionItems(value: Prisma.JsonValue): string {
-  if (!Array.isArray(value)) return "";
+function formatMeetingActionItems(value: Prisma.JsonValue): {
+  text: string;
+  truncated: boolean;
+} {
+  if (!Array.isArray(value)) return { text: "", truncated: false };
   const lines: string[] = [];
   for (const raw of value.slice(0, 20)) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
@@ -89,7 +94,10 @@ function formatMeetingActionItems(value: Prisma.JsonValue): string {
     const done = item.done === true ? "（已完成）" : "";
     lines.push(`- ${title}${assignee}${due}${done}`);
   }
-  return lines.length > 0 ? `行动项：\n${lines.join("\n")}` : "";
+  return {
+    text: lines.length > 0 ? `行动项：\n${lines.join("\n")}` : "",
+    truncated: value.length > 20,
+  };
 }
 
 async function loadMeetingSource(
@@ -114,9 +122,8 @@ async function loadMeetingSource(
   );
   if (!row) throw new ExecutionSourceError();
 
-  const content = [normalizeContent(row.content), formatMeetingActionItems(row.actionItems)]
-    .filter(Boolean)
-    .join("\n\n");
+  const actionItems = formatMeetingActionItems(row.actionItems);
+  const content = [normalizeContent(row.content), actionItems.text].filter(Boolean).join("\n\n");
 
   return {
     type: "meeting_minutes",
@@ -125,6 +132,7 @@ async function loadMeetingSource(
     revision: "meeting_minutes",
     updatedAt: row.updatedAt,
     content,
+    extractionTruncated: actionItems.truncated,
   };
 }
 
@@ -144,6 +152,7 @@ async function loadDocumentSource(
           title: true,
           markdown: true,
           publishedMarkdown: true,
+          publishedAt: true,
           visibility: true,
           authorId: true,
           updatedAt: true,
@@ -166,8 +175,10 @@ async function loadDocumentSource(
     id: doc.id,
     title: doc.title,
     revision: published ? "published" : "draft",
-    updatedAt: doc.updatedAt,
+    // 已发布版本用发布时间记录审计时点；没有发布版本才退回行更新时间。
+    updatedAt: published ? (doc.publishedAt ?? doc.updatedAt) : doc.updatedAt,
     content: normalizeContent(published ?? doc.markdown),
+    extractionTruncated: false,
   };
 }
 
@@ -211,9 +222,10 @@ export async function loadExecutionSources(
   for (const [index, source] of loaded.entries()) {
     const codepoints = Array.from(source.content);
     const budget = Math.floor(remaining / (loaded.length - index));
-    const included = codepoints.slice(0, budget).join("");
-    const truncated = codepoints.length > included.length;
-    remaining -= included.length;
+    const includedCodepoints = codepoints.slice(0, budget);
+    const included = includedCodepoints.join("");
+    const truncated = source.extractionTruncated || codepoints.length > includedCodepoints.length;
+    remaining -= includedCodepoints.length;
 
     refs.push({
       type: source.type,
@@ -223,12 +235,12 @@ export async function loadExecutionSources(
       updatedAt: source.updatedAt.toISOString(),
       contentHash: fullContentHash(source.content),
       contentChars: codepoints.length,
-      includedChars: included.length,
+      includedChars: includedCodepoints.length,
       truncated,
     });
 
     const truncation = truncated
-      ? `\n（材料已截断，仅提供前 ${included.length}/${codepoints.length} 个字符）`
+      ? `\n（材料已截断，仅提供前 ${includedCodepoints.length}/${codepoints.length} 个字符）`
       : "";
     blocks.push(
       `### [S${index + 1}] ${SOURCE_LABELS[source.type]}：${safeInline(source.title)}` +
@@ -246,20 +258,55 @@ export async function loadExecutionSources(
   return { refs, prompt };
 }
 
+function citationIndices(text: string): number[] {
+  return [...text.matchAll(/\[S(\d+)\]/g)].map((match) => Number(match[1]));
+}
+
+/**
+ * 任何模型可写文本都不能出现超出已绑定范围的 [S#]；无材料时任何 [S#] 都无效。
+ * 这防止 summary/reasoning/任务/通知伪造来源标记。
+ */
+export function assertCitationRange(text: string, sourceCount: number): void {
+  if (citationIndices(text).some((index) => index < 1 || index > sourceCount)) {
+    throw new ExecutionSourceError("text cites an unbound material");
+  }
+}
+
 /**
  * 绑定材料时，决策文档必须至少出现一个合法 [S#] 引用，且不得引用未绑定编号。
  *
  * 这是格式/范围校验，不声称引文在语义上支持结论；完整的引文子串校验留给下一竖切。
  */
 export function assertSourceCitations(markdown: string, sourceCount: number): void {
-  if (sourceCount === 0) return;
-  const citations = [...markdown.matchAll(/\[S(\d+)\]/g)].map((match) => Number(match[1]));
+  const citations = citationIndices(markdown);
+  if (sourceCount === 0) {
+    if (citations.length > 0) {
+      throw new ExecutionSourceError("decision document cites without bound materials");
+    }
+    return;
+  }
   if (citations.length === 0) {
     throw new ExecutionSourceError("decision document must cite bound materials");
   }
-  if (citations.some((index) => index < 1 || index > sourceCount)) {
-    throw new ExecutionSourceError("decision document cites an unbound material");
+  assertCitationRange(markdown, sourceCount);
+}
+
+/**
+ * 系统依据段是保留区：模型输出的同名标题及其内容必须剥离，
+ * 再由 appendSourceEvidence 用服务端来源重建，避免伪造“不可伪造”的证据段。
+ */
+export function stripReservedEvidenceSection(markdown: string): string {
+  const kept: string[] = [];
+  let skipping = false;
+  for (const line of markdown.split("\n")) {
+    if (/^##\s*材料依据（系统生成/.test(line)) {
+      skipping = true;
+      continue;
+    }
+    if (skipping && /^##\s+/.test(line)) skipping = false;
+    if (!skipping) kept.push(line);
   }
+  return kept.join("\n").trimEnd();
 }
 
 /** 系统追加依据段，避免模型漏写来源；正文引用仍由专用提示词要求模型标注。 */

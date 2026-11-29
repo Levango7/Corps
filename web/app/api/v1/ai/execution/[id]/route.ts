@@ -38,7 +38,7 @@ async function getAgentExecution(
       where: {
         id,
         workspaceId: wid,
-        ...(isPrivileged ? {} : { actorId: userId }),
+        ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
       },
     }),
   );

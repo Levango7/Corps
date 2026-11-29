@@ -114,14 +114,16 @@ describe("decision execution record access", () => {
     expect(mocks.rollback).not.toHaveBeenCalled();
   });
 
-  it("发起人可以撤销自己的执行记录", async () => {
+  it("发起人撤销自己的执行不受日常删除权限限制", async () => {
     setRole("member");
     mocks.findFirst.mockResolvedValue({ actorId: "user-1" });
+    mocks.requirePermission.mockResolvedValue({ status: 403 });
     mocks.rollback.mockResolvedValue({ id: executionId, status: "rolled_back" });
     const response = await rollbackExecution(rollbackRequest(), {
       params: Promise.resolve({ id: executionId }),
     } as never);
     expect(response.status).toBe(200);
+    expect(mocks.requirePermission).not.toHaveBeenCalled();
     expect(mocks.rollback).toHaveBeenCalledWith(wid, executionId, "user-1");
   });
 });

@@ -42,6 +42,8 @@ vi.mock("@/lib/ai/execution/sources", () => ({
   loadExecutionSources: mocks.loadSources,
   appendSourceEvidence: mocks.appendEvidence,
   assertSourceCitations: vi.fn(),
+  assertCitationRange: vi.fn(),
+  stripReservedEvidenceSection: (markdown: string) => markdown,
 }));
 vi.mock("@/lib/permissions", () => ({ requirePermission: mocks.requirePermission }));
 vi.mock("@/lib/rate-limit", () => ({ checkRateLimit: mocks.checkRateLimit }));
@@ -160,7 +162,12 @@ describe("decision execution API", () => {
         summary: "决策执行",
         reasoning: "形成文档并分派",
         actions: [
-          { type: "createDocument", title: "决策文档", markdown: "# 决策" },
+          {
+            type: "createDocument",
+            title: "决策文档",
+            markdown: "# 决策",
+            authorId: "member-2",
+          },
           {
             type: "createTask",
             title: "跟进",
@@ -180,6 +187,7 @@ describe("decision execution API", () => {
     expect(data.inputTokens).toBe(100);
     expect(data.outputTokens).toBe(50);
     expect(data.plan.actions).toHaveLength(3);
+    expect(data.plan.actions[0]?.authorId).toBeUndefined();
     expect(data.plan.actions.at(-1)?.type).toBe("notify");
   });
 
