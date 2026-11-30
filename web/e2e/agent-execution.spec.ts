@@ -55,7 +55,7 @@ test.describe("真实决策执行", () => {
 
     await execution.getByRole("link", { name: "决策文档", exact: true }).click();
     await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}/i, { timeout: 15_000 });
-    await expect(page.getByText("支付系统复盘决策", { exact: false }).first()).toBeVisible({
+    await expect(page.getByRole("textbox", { name: "文档标题" })).toHaveValue(/支付系统复盘决策/, {
       timeout: 15_000,
     });
     await expect(page.locator("body")).toContainText("材料依据（系统生成）");
