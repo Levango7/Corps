@@ -17,19 +17,35 @@
  * （named-token principal 或 webhook 回写落库）留第二竖切。
  */
 
-/** 服务端点：部署者可经 env 覆盖，但只允许指向**回环或私有网段**——
- * 该客户端只应该与本机 sidecar 通信，不允许被配置成打公网/元数据端点。
- * 非法 host fail-closed 退回默认回环端点，而不是照打。 */
+import {
+  assertNexusloomUrl,
+  classifyNexusloomUrl,
+  type NexusloomDeploymentMode,
+} from "@/lib/ai/nexusloom-config";
+
+const VALID_DEPLOYMENT_MODES: NexusloomDeploymentMode[] = ["local", "private", "public"];
+
+/** 服务端点：local/private 形态接受回环、私网 IP 或 compose 服务名；
+ * public 形态（Vercel 等 Serverless）显式设置 NEXUSLOOM_DEPLOYMENT_MODE=public
+ * 后才接受公网 https 地址。非法 host fail-closed 退回默认回环端点。 */
 function resolveLoomBase(): string {
   const raw = (process.env.NEXUSLOOM_URL ?? "http://127.0.0.1:8910").replace(/\/+$/, "");
-  if (
-    !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|nexusloom-admin(?=[:/]|$))/.test(
-      raw,
-    )
-  ) {
+  const modeEnv = (process.env.NEXUSLOOM_DEPLOYMENT_MODE ?? "").trim();
+  const urlClass = classifyNexusloomUrl(raw);
+  if (urlClass === "invalid") return "http://127.0.0.1:8910";
+  const mode: NexusloomDeploymentMode | undefined = VALID_DEPLOYMENT_MODES.includes(
+    modeEnv as NexusloomDeploymentMode,
+  )
+    ? (modeEnv as NexusloomDeploymentMode)
+    : urlClass === "public"
+      ? undefined
+      : urlClass;
+  if (!mode) return "http://127.0.0.1:8910";
+  try {
+    return assertNexusloomUrl(raw, mode);
+  } catch {
     return "http://127.0.0.1:8910";
   }
-  return raw;
 }
 
 const LOOM_KEY = process.env.NEXUSLOOM_API_KEY ?? "";

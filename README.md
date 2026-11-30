@@ -91,6 +91,9 @@ docker compose --profile ai-delivery up -d --build
 Admin API 健康后才启动。完整启停、日志、备份与恢复命令见
 [docs/runbook-deploy.md §3.3](docs/runbook-deploy.md#33-可选-nexusloom-ai-交付运行时)。
 
+部署形态、URL 约束、密钥来源与配置自检见
+[docs/nexusloom-environment-contract.md](docs/nexusloom-environment-contract.md)。
+
 本地开发：
 
 ```bash

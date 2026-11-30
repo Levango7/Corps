@@ -84,6 +84,28 @@ describe("nexusloom 客户端", () => {
     delete process.env.NEXUSLOOM_URL;
   });
 
+  it("显式 public 形态放行公网 https sidecar", async () => {
+    process.env.NEXUSLOOM_URL = "https://sidecar.example.com:8910";
+    process.env.NEXUSLOOM_DEPLOYMENT_MODE = "public";
+    mocks.fetch.mockResolvedValue(new Response("{}", { status: 200 }));
+    const mod = await import("@/lib/ai/nexusloom");
+    await mod.loomHealthy();
+    const called = mocks.fetch.mock.calls[0]?.[0] as string;
+    expect(called.startsWith("https://sidecar.example.com:8910")).toBe(true);
+    delete process.env.NEXUSLOOM_URL;
+    delete process.env.NEXUSLOOM_DEPLOYMENT_MODE;
+  });
+
+  it("未声明 public 形态时公网 URL 仍 fail-closed", async () => {
+    process.env.NEXUSLOOM_URL = "https://sidecar.example.com:8910";
+    mocks.fetch.mockResolvedValue(new Response("{}", { status: 200 }));
+    const mod = await import("@/lib/ai/nexusloom");
+    await mod.loomHealthy();
+    const called = mocks.fetch.mock.calls[0]?.[0] as string;
+    expect(called.startsWith("http://127.0.0.1:8910")).toBe(true);
+    delete process.env.NEXUSLOOM_URL;
+  });
+
   it("提交使用 60s 有界超时，不再被普通读取的 15s 提前截断", async () => {
     const timeoutSpy = vi.spyOn(AbortSignal, "timeout");
     mocks.fetch.mockResolvedValue(

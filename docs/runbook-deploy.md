@@ -190,7 +190,10 @@ docker compose --profile ai-delivery exec nexusloom-worker sh -c 'kill -0 1'
 
 Admin API 的 `/health` 免鉴权；任务与下载接口需要 `Authorization: Bearer`。
 应用侧地址可用 `NEXUSLOOM_URL` 覆盖，但客户端只接受回环、私网或 compose 服务名
-`nexusloom-admin`。
+`nexusloom-admin`；Vercel 等公网 Serverless 形态须同时设置
+`NEXUSLOOM_DEPLOYMENT_MODE=public` 并使用 `https://` sidecar 地址。部署形态矩阵、
+密钥轮换与配置自检见
+[docs/nexusloom-environment-contract.md](nexusloom-environment-contract.md)。
 
 #### 停用与删除
 

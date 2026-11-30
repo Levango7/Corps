@@ -233,6 +233,8 @@ services:
       # Nexusloom 交付运行时 sidecar（启用 ai-delivery profile 时指向 compose 服务）
       NEXUSLOOM_URL: ${NEXUSLOOM_URL:-http://nexusloom-admin:8910}
       NEXUSLOOM_API_KEY: ${NEXUSLOOM_API_KEY:-}
+      # 部署形态：local/private/public；public 仅接受 https（Vercel 等 Serverless）
+      NEXUSLOOM_DEPLOYMENT_MODE: ${NEXUSLOOM_DEPLOYMENT_MODE:-}
       # nexusloom sidecar 日报运行时（可选；未配置时走原有 streamText）
       LOOM_RUNTIME_URL: ${LOOM_RUNTIME_URL:-}
       LOOM_RUNTIME_API_KEY: ${LOOM_RUNTIME_API_KEY:-}
