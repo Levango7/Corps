@@ -35,7 +35,8 @@ export type AiContextScope =
   | "okr:at:risk" // 风险 OKR（进度落后于时间进度）
   | "approvals:overdue" // 逾期审批（创建超过 3 天未处理）
   | "im:unread" // 未读消息统计
-  | "members:active"; // 活跃成员（最近 7 天有操作）
+  | "members:active" // 活跃成员（最近 7 天有操作）
+  | "members:assignable"; // 决策执行专用：可指派成员的真实 UUID/邮箱
 
 type Tx = Prisma.TransactionClient;
 
@@ -730,6 +731,25 @@ async function buildSection(
           where,
           take: max,
           orderBy: { joinedAt: "desc" },
+          select: { role: true, user: { select: { name: true, email: true } } },
+        }),
+      ]);
+      const lines = items.map(
+        (m) => `- ${m.user.name ?? m.user.email ?? "未知用户"} (角色: ${m.role})`,
+      );
+      return `## 成员（活跃）\n${lines.join("\n") || "无"}${truncationNote(total, max)}`;
+    }
+
+    case "members:assignable": {
+      // 只供决策执行使用：模型必须能输出真实成员 UUID，而不是凭名字猜。
+      // 通用 AI 建议仍使用 members:active，避免无必要地把成员邮箱写进每个 prompt。
+      const max = 50;
+      const [total, items] = await Promise.all([
+        tx.member.count({ where: { workspaceId: wid } }),
+        tx.member.findMany({
+          where: { workspaceId: wid },
+          take: max,
+          orderBy: { joinedAt: "desc" },
           select: {
             role: true,
             userId: true,
@@ -737,13 +757,12 @@ async function buildSection(
           },
         }),
       ]);
-      // 决策执行需要可指派成员的真实 UUID；名称本身不能作为 assigneeId。
       const lines = items.map(
         (m) =>
           `- ${m.user.name ?? m.user.email ?? "未知用户"} <${m.user.email ?? "无邮箱"}> ` +
           `(id: ${m.userId}, 角色: ${m.role})`,
       );
-      return `## 成员（活跃）\n${lines.join("\n") || "无"}${truncationNote(total, max)}`;
+      return `## 可指派成员\n${lines.join("\n") || "无"}${truncationNote(total, max)}`;
     }
 
     default: {
