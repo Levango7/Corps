@@ -63,6 +63,22 @@ function validDate(value: string): Date {
   return date;
 }
 
+/** cron 不能沿用已移除/已降级成员的身份写入；计划执行身份每次运行都要复核。 */
+async function assertLoopActor(wid: string, userId: string): Promise<void> {
+  const member = await runWithWorkspace(
+    wid,
+    (tx) =>
+      tx.member.findFirst({
+        where: { workspaceId: wid, userId },
+        select: { role: true },
+      }),
+    userId,
+  );
+  if (!member || member.role === "viewer") {
+    throw new DecisionLoopError(403, "decision loop owner is no longer allowed to write");
+  }
+}
+
 export async function getDecisionLoop(wid: string, userId: string) {
   return runWithWorkspace(
     wid,
@@ -98,6 +114,9 @@ export async function upsertDecisionLoop(wid: string, userId: string, input: Dec
         },
         update: {
           enabled: input.enabled,
+          // 允许 owner/admin 接管计划时把执行身份改成当前配置者；
+          // 路由已限制非 owner/admin 修改他人的计划。
+          createdBy: userId,
           ...(effectiveNext ? { nextRunAt: effectiveNext } : {}),
           ...(input.enabled ? { lastError: null } : {}),
         },
@@ -113,13 +132,14 @@ async function recordDecisionLoopFailure(
   error: unknown,
 ): Promise<void> {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 2000);
-  const delegationId = weeklyDelegationId(now);
+  // 失败记录不能占用本周成功执行键，否则本周后续恢复后无法再生成。
+  const failureDelegationId = `${weeklyDelegationId(now)}-failed-${now.getTime()}`;
   try {
     await runWithAuthOp("cron", (tx) =>
       tx.agentExecution.create({
         data: {
           workspaceId: wid,
-          delegationId,
+          delegationId: failureDelegationId,
           actorId,
           input: WEEKLY_DECISION_INPUT,
           plan: {
@@ -150,6 +170,7 @@ async function recordDecisionLoopFailure(
  * 模型调用发生在 cron/API 的调用方上下文；本函数只负责受限计划与待执行记录。
  */
 export async function createWeeklyDecisionExecution(wid: string, userId: string, now = new Date()) {
+  await assertLoopActor(wid, userId);
   const delegationId = weeklyDelegationId(now);
   const existing = await runWithWorkspace(
     wid,
@@ -294,7 +315,12 @@ export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoo
       await runWithAuthOp("cron", (tx) =>
         tx.agentDecisionLoop.update({
           where: { id: schedule.id },
-          data: { lastError: message },
+          data: {
+            lastError: message,
+            ...(error instanceof DecisionLoopError && error.status === 403
+              ? { enabled: false }
+              : {}),
+          },
         }),
       );
     }

@@ -39,6 +39,8 @@ async function getDecisionLoopSchedule(req: NextRequest) {
     );
   }
   if (!ctx.ok) return authFailure(ctx, req);
+  const denied = await requirePermission(ctx, "ai", "read", req);
+  if (denied) return denied;
 
   try {
     const schedule = await getDecisionLoop(wid, ctx.payload.sub);
@@ -71,11 +73,20 @@ async function putDecisionLoopSchedule(req: NextRequest) {
   }
   if (!ctx.ok) return authFailure(ctx, req);
   for (const [module, action] of [
+    ["ai", "create"],
     ["documents", "create"],
     ["tasks", "create"],
   ] as const) {
     const denied = await requirePermission(ctx, module, action, req);
     if (denied) return denied;
+  }
+  const existing = await getDecisionLoop(body.wid, ctx.payload.sub);
+  const isPrivileged = ctx.member.role === "owner" || ctx.member.role === "admin";
+  if (existing && existing.createdBy !== ctx.payload.sub && !isPrivileged) {
+    return NextResponse.json(
+      { code: 403, message: apiMsg(req, "noPermission"), data: null },
+      { status: 403 },
+    );
   }
 
   try {

@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   updateLoop: vi.fn(),
   upsertLoop: vi.fn(),
   findMembers: vi.fn(),
+  findMember: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -52,7 +53,7 @@ const tx = {
     update: mocks.updateLoop,
     upsert: mocks.upsertLoop,
   },
-  member: { findMany: mocks.findMembers },
+  member: { findMany: mocks.findMembers, findFirst: mocks.findMember },
 };
 
 const plan = {
@@ -84,6 +85,7 @@ function setupBaseMocks() {
   mocks.findExecution.mockResolvedValue(null);
   mocks.createExecution.mockImplementation(async ({ data }) => ({ id: "execution-1", ...data }));
   mocks.findMembers.mockResolvedValue([{ userId: "member-1" }]);
+  mocks.findMember.mockResolvedValue({ role: "member" });
 }
 
 describe("weekly decision loop service", () => {
@@ -158,6 +160,15 @@ describe("weekly decision loop service", () => {
     expect(mocks.suggest).not.toHaveBeenCalled();
   });
 
+  it("计划创建者被降级后不能再生成执行", async () => {
+    mocks.findMember.mockResolvedValue({ role: "viewer" });
+    await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toMatchObject({
+      name: "DecisionLoopError",
+      status: 403,
+    });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+  });
+
   it("同一周其他成员不能读取/覆盖已有决策", async () => {
     mocks.findExecution.mockResolvedValue({
       id: "execution-existing",
@@ -178,7 +189,7 @@ describe("weekly decision loop service", () => {
     expect(mocks.createExecution).toHaveBeenCalledTimes(1);
     expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
       status: "dead_letter",
-      delegationId: "weekly-2026-11-30",
+      delegationId: expect.stringMatching(/^weekly-2026-11-30-failed-\d+$/),
     });
   });
 
@@ -227,7 +238,7 @@ describe("weekly decision loop service", () => {
     expect(stats).toEqual({ due: 1, generated: 0, failed: 1 });
     expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
       status: "dead_letter",
-      delegationId: "weekly-2026-11-30",
+      delegationId: expect.stringMatching(/^weekly-2026-11-30-failed-\d+$/),
     });
     expect(mocks.updateLoop).toHaveBeenCalledWith({
       where: { id: "loop-1" },

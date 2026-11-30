@@ -99,6 +99,19 @@ describe("weekly decision loop API", () => {
     });
   });
 
+  it("普通成员不能修改他人的周计划", async () => {
+    mocks.getDecisionLoop.mockResolvedValue({ createdBy: "user-2" });
+    const response = await PUT(
+      req("/api/v1/ai/execution/schedule", "PUT", {
+        wid,
+        enabled: true,
+        nextRunAt,
+      }),
+    );
+    expect(response.status).toBe(403);
+    expect(mocks.upsertDecisionLoop).not.toHaveBeenCalled();
+  });
+
   it("立即运行时调用周决策服务和限流", async () => {
     mocks.createWeeklyDecisionExecution.mockResolvedValue({
       id: "execution-1",

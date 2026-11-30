@@ -39,6 +39,7 @@ async function postDecisionLoopRun(req: NextRequest) {
   }
   if (!ctx.ok) return authFailure(ctx, req);
   for (const [module, action] of [
+    ["ai", "create"],
     ["documents", "create"],
     ["tasks", "create"],
   ] as const) {
