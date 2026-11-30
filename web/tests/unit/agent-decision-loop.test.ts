@@ -210,6 +210,34 @@ describe("weekly decision loop service", () => {
     });
   });
 
+  it("计划失败时留 dead_letter、写回错误并推进周期", async () => {
+    mocks.findManyLoops.mockResolvedValue([
+      {
+        id: "loop-1",
+        workspaceId: "wid-1",
+        createdBy: "user-1",
+        nextRunAt: new Date("2026-11-24T01:00:00.000Z"),
+      },
+    ]);
+    mocks.updateManyLoops.mockResolvedValue({ count: 1 });
+    mocks.updateLoop.mockResolvedValue({});
+    mocks.suggest.mockResolvedValue({ plan: null });
+
+    const stats = await runDueDecisionLoops(now);
+    expect(stats).toEqual({ due: 1, generated: 0, failed: 1 });
+    expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
+      status: "dead_letter",
+      delegationId: "weekly-2026-11-30",
+    });
+    expect(mocks.updateLoop).toHaveBeenCalledWith({
+      where: { id: "loop-1" },
+      data: { lastError: expect.stringContaining("plan") },
+    });
+    expect(mocks.updateManyLoops.mock.calls[0]![0].data.nextRunAt.getTime()).toBeGreaterThan(
+      now.getTime(),
+    );
+  });
+
   it("认领失败或计划解析失败都不会生成第二次执行", async () => {
     mocks.findManyLoops.mockResolvedValue([
       {
