@@ -3365,7 +3365,28 @@
       "rollback": "Roll back execution",
       "rollbackConfirm": "Roll back the documents, tasks and notifications created by this delegation? Edited artifacts are never deleted.",
       "tokens": "Tokens: {input} + {output}",
+      "weeklyBadge": "Weekly decision",
       "evidenceNote": "Documents, tasks and notifications in the database are the delivery evidence, not chat text."
+    },
+    "decisionLoop": {
+      "title": "Weekly operations decisions",
+      "subtitle": "The agent reads tasks, goals, approvals and workload every week, then makes this week's decisions, assigns work and follows up.",
+      "nextRun": "Next run (local time)",
+      "enable": "Save and enable",
+      "pause": "Pause",
+      "runNow": "Run this week's decision now",
+      "running": "Generating decision…",
+      "saved": "Weekly decision schedule saved",
+      "paused": "Weekly decision schedule paused",
+      "queued": "Created. The execution will appear below when the worker finishes.",
+      "error": "Weekly decision action failed",
+      "status": "Status: {status}",
+      "enabled": "Enabled",
+      "disabled": "Paused",
+      "nextRunLabel": "Next run: {time}",
+      "lastRunLabel": "Last run: {time}",
+      "lastError": "Last error: {message}",
+      "hint": "Cron checks every minute; the model runs only when due. Failures leave a failed execution and wait one week."
     }
   },
   "doc": {

@@ -3365,7 +3365,28 @@
       "rollback": "撤销本次执行",
       "rollbackConfirm": "确认撤销本委托创建的文档、任务和通知？已被编辑的产物不会被删除。",
       "tokens": "token：{input} + {output}",
+      "weeklyBadge": "周运营决策",
       "evidenceNote": "执行结果以数据库中的文档、任务和通知为证，不以聊天文本代替交付。"
+    },
+    "decisionLoop": {
+      "title": "周运营决策",
+      "subtitle": "让 Agent 每周读取任务、目标、审批和成员负载，自动形成本周决策、分配任务并回访。",
+      "nextRun": "下次运行（本地时间）",
+      "enable": "保存并启用",
+      "pause": "暂停",
+      "runNow": "立即运行本周决策",
+      "running": "正在生成决策…",
+      "saved": "周决策计划已保存",
+      "paused": "周决策计划已暂停",
+      "queued": "已创建，后台执行完成后会出现在下方执行记录",
+      "error": "周运营决策操作失败",
+      "status": "状态：{status}",
+      "enabled": "已启用",
+      "disabled": "已暂停",
+      "nextRunLabel": "下次运行：{time}",
+      "lastRunLabel": "上次运行：{time}",
+      "lastError": "最近错误：{message}",
+      "hint": "cron 每分钟检查；只有到期才调用模型，失败会留下失败记录并顺延一周。"
     }
   },
   "doc": {

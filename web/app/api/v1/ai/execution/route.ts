@@ -40,12 +40,16 @@ const executionSourceSchema = z.object({
   id: z.string().uuid(),
 });
 
-const postSchema = z.object({
-  wid: z.string().uuid(),
-  delegationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
-  input: z.string().trim().min(1).max(2000),
-  sources: z.array(executionSourceSchema).max(EXECUTION_MAX_SOURCES).default([]),
-});
+const postSchema = z
+  .object({
+    wid: z.string().uuid(),
+    delegationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    input: z.string().trim().min(1).max(2000),
+    sources: z.array(executionSourceSchema).max(EXECUTION_MAX_SOURCES).default([]),
+  })
+  .refine((value) => !value.delegationId.startsWith("weekly-"), {
+    message: "weekly delegation IDs are reserved for the decision loop",
+  });
 
 async function postAgentExecution(req: NextRequest) {
   const userId = await getUserId(req);
@@ -70,6 +74,7 @@ async function postAgentExecution(req: NextRequest) {
   }
   if (!ctx.ok) return authFailure(ctx, req);
   for (const [module, action] of [
+    ["ai", "create"],
     ["documents", "create"],
     ["tasks", "create"],
   ] as const) {

@@ -219,6 +219,7 @@ model Workspace {
   deliverables       Deliverable[]
   deliveryOutbox     DeliveryOutbox[]
   agentExecutions    AgentExecution[]
+  agentDecisionLoop  AgentDecisionLoop?
   subscriptions      Subscription?
   analyticsEvents    AnalyticsEvent[]
   labels             Label[]
@@ -2636,6 +2637,27 @@ model AgentExecution {
   @@index([status, nextAttemptAt])
   @@index([leaseUntil])
   @@map("agent_executions")
+}
+
+/// 周运营决策计划：每个工作区一条；cron 到期后生成一次决策执行记录。
+/// 计划只保存调度与最近状态，业务产物仍在 AgentExecution/文档/任务/通知。
+model AgentDecisionLoop {
+  id              String    @id @default(uuid()) @db.Uuid
+  workspaceId     String    @unique @map("workspace_id") @db.Uuid
+  createdBy       String    @map("created_by") @db.Uuid
+  enabled         Boolean   @default(true)
+  cadence         String    @default("weekly") @db.VarChar(20)
+  nextRunAt       DateTime  @map("next_run_at") @db.Timestamptz
+  lastRunAt       DateTime? @map("last_run_at") @db.Timestamptz
+  lastExecutionId String?   @map("last_execution_id") @db.Uuid
+  lastError       String?   @map("last_error") @db.Text
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+
+  @@index([enabled, nextRunAt])
+  @@map("agent_decision_loops")
 }
 
 /// 交付同步 outbox：把 sidecar 状态同步与闸门决策从 UI 轮询解耦。

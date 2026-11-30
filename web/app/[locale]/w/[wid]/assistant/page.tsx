@@ -9,6 +9,11 @@ import { use } from "react";
 import dynamic from "next/dynamic";
 import AiNotConfiguredBanner from "@/components/ai/AiNotConfiguredBanner";
 
+const DecisionLoopPanel = dynamic(() => import("@/components/ai/DecisionLoopPanel"), {
+  ssr: false,
+  loading: () => <div className="animate-pulse h-32 rounded-lg bg-[var(--surface-2)]" />,
+});
+
 const AgentExecutionPanel = dynamic(() => import("@/components/ai/AgentExecutionPanel"), {
   ssr: false,
   loading: () => <div className="animate-pulse h-32 rounded-lg bg-[var(--surface-2)]" />,
@@ -19,6 +24,7 @@ export default function AssistantPage({ params }: { params: Promise<{ wid: strin
   return (
     <>
       <AiNotConfiguredBanner />
+      <DecisionLoopPanel wid={wid} />
       <AgentExecutionPanel wid={wid} />
     </>
   );

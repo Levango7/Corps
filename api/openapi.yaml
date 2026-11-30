@@ -9,7 +9,7 @@ info:
     row for that workspace, then runs all tenant queries inside a transaction with
     app.workspace_id / app.user_id set (RLS binds at engine level in hardened
     deployments — see db/schema.sql).
-    Coverage: this contract declares 303 paths (updated 2026-11-29). The service also
+    Coverage: this contract declares 305 paths (updated 2026-11-30). The service also
     exposes additional routes that are not yet documented here; the authoritative
     gap list and its drift guard live in scripts/check_api_contract.py and
     scripts/api-contract-baseline.txt. New routes must be added here, or explicitly
@@ -10477,6 +10477,86 @@ paths:
           description: Execution not found
         '409':
           description: Execution is not reversible or an artifact changed
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/schedule:
+    get:
+      tags: [ai]
+      summary: Get the workspace weekly operations decision schedule
+      operationId: getAgentDecisionLoop
+      parameters:
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Schedule or null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [ai]
+      summary: Enable, pause or reschedule the weekly operations decision loop
+      description: >-
+        Body { wid, enabled, nextRunAt? }. Configuring the loop requires document
+        and task create permissions. nextRunAt is an absolute ISO timestamp and
+        must be in the future; when omitted the server picks the next Monday
+        01:00 UTC.
+      operationId: upsertAgentDecisionLoop
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid, enabled]
+              properties:
+                wid: { type: string, format: uuid }
+                enabled: { type: boolean }
+                nextRunAt: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Updated schedule
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/schedule/run:
+    post:
+      tags: [ai]
+      summary: Generate this week's operations decision now
+      description: >-
+        Body { wid }. Creates one execution for the current ISO week; repeated
+        calls in the same week return the existing execution. The deterministic
+        worker executes the plan after the API returns.
+      operationId: runAgentDecisionLoopNow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid]
+              properties:
+                wid: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Existing or newly created execution
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: This week's decision was created by another member
+        '429':
+          description: AI quota or token budget exceeded
+        '502':
+          description: Weekly decision plan could not be generated
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/orchestrate:

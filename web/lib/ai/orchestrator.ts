@@ -96,7 +96,7 @@ export const DECISION_EXECUTION_SCOPES: AiContextScope[] = [
   "approvals:pending",
   "approvals:overdue",
   "decisions:recent",
-  "members:active",
+  "members:assignable",
 ];
 
 /** AiAction 的 7 种有效 type 枚举（linkToOkr 已于 2026-11-07 移除，见 executor.ts） */
