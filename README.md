@@ -76,6 +76,21 @@ curl http://localhost:3000/api/health
 # 在 .env 里设 APP_PORT=3001，然后 curl http://localhost:3001/api/health
 ```
 
+### 可选：启用 Nexusloom AI 交付运行时
+
+默认 `docker compose up -d --build` 不会启动 Nexusloom。需要文档生成/审批交付链路时，
+先从 Nexusloom 源码仓库构建基础镜像，再启用 `ai-delivery` profile：
+
+```bash
+docker build -t nexusloom:staging /path/to/nexusloom
+# 在 .env 设置强随机 NEXUSLOOM_API_KEY（openssl rand -hex 32）
+docker compose --profile ai-delivery up -d --build
+```
+
+该 profile 启动 Admin API 与 worker，并持久化状态库、任务队列和产物；Corps 会等待
+Admin API 健康后才启动。完整启停、日志、备份与恢复命令见
+[docs/runbook-deploy.md §3.3](docs/runbook-deploy.md#33-可选-nexusloom-ai-交付运行时)。
+
 本地开发：
 
 ```bash

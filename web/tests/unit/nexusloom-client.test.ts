@@ -6,7 +6,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  *  1. title 归属编码/解码（[loom:<wid>] 前缀往返一致；无前缀回退）
  *  2. 任务 id 白名单（路径拼接注入阻断）
  *  3. sidecar 不可达 → LoomUnavailableError（路由层转 502 + 明确文案）
- *  4. env 覆盖 host 只允许回环/私网（fail-closed 退回默认回环端点）
+ *  4. env 覆盖 host 只允许回环/私网/compose 服务名（fail-closed 退回默认回环端点）
  */
 
 const mocks = vi.hoisted(() => ({
@@ -71,6 +71,16 @@ describe("nexusloom 客户端", () => {
     await mod.loomHealthy();
     const called = mocks.fetch.mock.calls[0]?.[0] as string;
     expect(called.startsWith("http://192.168.1.10:8910")).toBe(true);
+    delete process.env.NEXUSLOOM_URL;
+  });
+
+  it("compose 内部服务名允许 env 覆盖", async () => {
+    process.env.NEXUSLOOM_URL = "http://nexusloom-admin:8910";
+    mocks.fetch.mockResolvedValue(new Response("{}", { status: 200 }));
+    const mod = await import("@/lib/ai/nexusloom");
+    await mod.loomHealthy();
+    const called = mocks.fetch.mock.calls[0]?.[0] as string;
+    expect(called.startsWith("http://nexusloom-admin:8910")).toBe(true);
     delete process.env.NEXUSLOOM_URL;
   });
 

@@ -5,8 +5,41 @@
 #   2. docker compose up -d --build
 #   3. 访问 http://localhost:3000
 # =============================================================================
-# 注意：此文件位于项目根目录，构建上下文为 ./web
+# 注意：此文件位于项目根目录；app 构建上下文为 ./web，可选 sidecar 为 ./deploy/nexusloom
 # =============================================================================
+
+x-nexusloom-common: &nexusloom-common
+  image: ${NEXUSLOOM_IMAGE:-corps-nexusloom:local}
+  build:
+    context: ./deploy/nexusloom
+    args:
+      NEXUSLOOM_BASE_IMAGE: ${NEXUSLOOM_BASE_IMAGE:-nexusloom:staging}
+  profiles: ["ai-delivery"]
+  restart: unless-stopped
+  environment:
+    # 非回环绑定必须鉴权；命令层显式拒绝空值，避免 Compose 插值期影响默认服务集。
+    ADMIN_API_KEY: ${NEXUSLOOM_API_KEY:-}
+    LOOM_STATE_DIR: /app/bus_data
+    LOOM_VERSIONS_DIR: /app/versions
+    BOCHA_API_KEY: ${BOCHA_API_KEY:-}
+    TAVILY_API_KEY: ${TAVILY_API_KEY:-}
+    SERPER_API_KEY: ${SERPER_API_KEY:-}
+    METASO_API_KEY: ${METASO_API_KEY:-}
+    DEEPSEEK_API_URL: ${DEEPSEEK_API_URL:-}
+    DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+    DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+    LLM_API_URL: ${LLM_API_URL:-}
+    LLM_MODEL: ${LLM_MODEL:-}
+    LLM_API_KEY: ${LLM_API_KEY:-}
+  volumes:
+    - nexusloom_state:/app/bus_data
+    - nexusloom_versions:/app/versions
+    - nexusloom_output:/app/output
+    - nexusloom_logs:/app/logs
+    - nexusloom_checkpoints:/app/checkpoints
+    - nexusloom_backups:/app/backups
+  networks:
+    - nexusloom-net
 
 services:
   # ─── PostgreSQL 18 数据库（版本已与 CI、SPEC 对齐，见 docs/runbook-deploy.md §6）───
@@ -102,6 +135,10 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      # 仅在启用 ai-delivery profile 时等待 sidecar；未启用时不改变默认服务集。
+      nexusloom-admin:
+        condition: service_healthy
+        required: false
     environment:
       # ── Redis 共享限流（TC-RATE-05）：多实例共享固定窗口计数，避免配额稀释 ──
       # 单实例可省略（rate-limit.ts 降级为进程内内存限流）；多实例必须配置共享 Redis
@@ -193,6 +230,9 @@ services:
       CORPS_APP_PASSWORD: ${CORPS_APP_PASSWORD:?请在 .env 中设置 CORPS_APP_PASSWORD}
       # 日志级别（debug/info/warn/error/fatal，默认 info）
       LOG_LEVEL: ${LOG_LEVEL:-info}
+      # Nexusloom 交付运行时 sidecar（启用 ai-delivery profile 时指向 compose 服务）
+      NEXUSLOOM_URL: ${NEXUSLOOM_URL:-http://nexusloom-admin:8910}
+      NEXUSLOOM_API_KEY: ${NEXUSLOOM_API_KEY:-}
       # nexusloom sidecar 日报运行时（可选；未配置时走原有 streamText）
       LOOM_RUNTIME_URL: ${LOOM_RUNTIME_URL:-}
       LOOM_RUNTIME_API_KEY: ${LOOM_RUNTIME_API_KEY:-}
@@ -250,6 +290,45 @@ services:
       start_period: 40s
     networks:
       - corps-net
+      - nexusloom-net
+
+  # ─── Nexusloom 交付运行时（可选 profile：ai-delivery）────────────────────
+  nexusloom-admin:
+    <<: *nexusloom-common
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$${ADMIN_API_KEY}" ]; then
+          echo "NEXUSLOOM_API_KEY must be set when ai-delivery profile is enabled" >&2
+          exit 1
+        fi
+        exec python run.py -c config.production.json --admin --daemon
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8910/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+
+  nexusloom-worker:
+    <<: *nexusloom-common
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        if [ -z "$${ADMIN_API_KEY}" ]; then
+          echo "NEXUSLOOM_API_KEY must be set when ai-delivery profile is enabled" >&2
+          exit 1
+        fi
+        exec python run.py -c config.production.json --worker --worker-id=corps-worker
+    healthcheck:
+      test: ["CMD-SHELL", "kill -0 1"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
+      retries: 3
+    depends_on:
+      nexusloom-admin:
+        condition: service_healthy
 
   # ─── cron 调度容器（复用 app 镜像，busybox crond）───────────────────────
   # 职责：定时调用三个 cron 路由——due-reminders 每天 01:00、weekly-digest
@@ -303,8 +382,23 @@ volumes:
     name: corps-uploads-data
   backups_data:
     name: corps-backups-data
+  nexusloom_state:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-state
+  nexusloom_versions:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-versions
+  nexusloom_output:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-output
+  nexusloom_logs:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-logs
+  nexusloom_checkpoints:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-checkpoints
+  nexusloom_backups:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-backups
 
 networks:
   corps-net:
     name: corps-network
+    driver: bridge
+  nexusloom-net:
+    name: ${COMPOSE_PROJECT_NAME:-corps}-nexusloom-net
     driver: bridge

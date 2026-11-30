@@ -23,7 +23,7 @@
 function resolveLoomBase(): string {
   const raw = (process.env.NEXUSLOOM_URL ?? "http://127.0.0.1:8910").replace(/\/+$/, "");
   if (
-    !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(
+    !/^https?:\/\/(127\.0\.0\.1|localhost|\[::1\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|nexusloom-admin(?=[:/]|$))/.test(
       raw,
     )
   ) {
