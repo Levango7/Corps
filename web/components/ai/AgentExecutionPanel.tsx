@@ -325,6 +325,11 @@ export default function AgentExecutionPanel({ wid }: { wid: string }) {
                 <div className="flex flex-wrap items-center gap-2">
                   <CheckCircle2 size={15} className="text-[var(--accent)]" />
                   <strong>{statusText(item.status)}</strong>
+                  {item.delegationId.startsWith("weekly-") && (
+                    <span className="rounded-[var(--radius-sm)] border border-[var(--border)] px-1.5 py-0.5 text-[length:var(--text-xs)] text-[var(--muted)]">
+                      {t("weeklyBadge")}
+                    </span>
+                  )}
                   <span className="text-[length:var(--text-sm)] text-[var(--fg)]">
                     {item.plan.summary}
                   </span>

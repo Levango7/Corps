@@ -2,7 +2,7 @@
 -- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261130010000_add_agent_execution_sources（106 表，含决策执行委托与 RLS 策略）
+-- 对应迁移: 20261130030000_add_agent_decision_loop（107 表，含周运营决策计划与 RLS 策略）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -38156,6 +38156,42 @@ ALTER TABLE public.agent_executions ENABLE ROW LEVEL SECURITY;
 CREATE POLICY p_agent_executions_cron ON public.agent_executions USING ((current_setting('app.auth_op'::text, true) = 'cron'::text)) WITH CHECK ((current_setting('app.auth_op'::text, true) = 'cron'::text));
 CREATE POLICY p_agent_executions_select ON public.agent_executions FOR SELECT USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_executions TO corps_app;
+
+-- Name: agent_decision_loops; Type: TABLE; Schema: public; Owner: postgres
+--
+
+CREATE TABLE public.agent_decision_loops (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    workspace_id uuid NOT NULL,
+    created_by uuid NOT NULL,
+    enabled boolean DEFAULT true NOT NULL,
+    cadence character varying(20) DEFAULT 'weekly'::character varying NOT NULL,
+    next_run_at timestamp with time zone NOT NULL,
+    last_run_at timestamp with time zone,
+    last_execution_id uuid,
+    last_error text,
+    created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
+    updated_at timestamp with time zone NOT NULL
+);
+
+ALTER TABLE ONLY public.agent_decision_loops FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_decision_loops OWNER TO postgres;
+
+ALTER TABLE ONLY public.agent_decision_loops
+    ADD CONSTRAINT agent_decision_loops_pkey PRIMARY KEY (id);
+ALTER TABLE ONLY public.agent_decision_loops
+    ADD CONSTRAINT agent_decision_loops_workspace_id_key UNIQUE (workspace_id);
+CREATE INDEX agent_decision_loops_enabled_next_run_at_idx ON public.agent_decision_loops USING btree (enabled, next_run_at);
+
+ALTER TABLE ONLY public.agent_decision_loops
+    ADD CONSTRAINT agent_decision_loops_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+ALTER TABLE public.agent_decision_loops ENABLE ROW LEVEL SECURITY;
+CREATE POLICY p_agent_decision_loops_cron ON public.agent_decision_loops USING ((current_setting('app.auth_op'::text, true) = 'cron'::text)) WITH CHECK ((current_setting('app.auth_op'::text, true) = 'cron'::text));
+CREATE POLICY p_agent_decision_loops_delete ON public.agent_decision_loops FOR DELETE USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_agent_decision_loops_insert ON public.agent_decision_loops FOR INSERT WITH CHECK ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_agent_decision_loops_select ON public.agent_decision_loops FOR SELECT USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_agent_decision_loops_update ON public.agent_decision_loops FOR UPDATE USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid)) WITH CHECK ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_decision_loops TO corps_app;
 
 \unrestrict WXQ8GjqEQe8Gw8ziuSxNeYeUKNWm8QQ3GidPm2wk8ucFZIMpxQFk8QgliAgXapO
 

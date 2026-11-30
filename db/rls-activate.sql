@@ -74,7 +74,9 @@ BEGIN
     -- 交付同步 outbox（worker 仅经 cron op；其余入口只允许工作区 SELECT）
     'delivery_outbox',
     -- 决策执行委托（同上：工作区只读，worker 仅经 cron op）
-    'agent_executions'
+    'agent_executions',
+    -- 周运营决策计划（成员可配置，cron 跨工作区调度）
+    'agent_decision_loops'
   ] LOOP
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
     EXECUTE format('ALTER TABLE %I FORCE  ROW LEVEL SECURITY', t);
@@ -1073,6 +1075,25 @@ CREATE POLICY p_agent_executions_select ON agent_executions FOR SELECT
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 DROP POLICY IF EXISTS p_agent_executions_cron ON agent_executions;
 CREATE POLICY p_agent_executions_cron ON agent_executions FOR ALL
+  USING (current_setting('app.auth_op', true) = 'cron')
+  WITH CHECK (current_setting('app.auth_op', true) = 'cron');
+
+-- ── agent_decision_loops：工作区成员可见/可配置；cron 跨工作区调度。
+DROP POLICY IF EXISTS p_agent_decision_loops_select ON agent_decision_loops;
+CREATE POLICY p_agent_decision_loops_select ON agent_decision_loops FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_agent_decision_loops_insert ON agent_decision_loops;
+CREATE POLICY p_agent_decision_loops_insert ON agent_decision_loops FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_agent_decision_loops_update ON agent_decision_loops;
+CREATE POLICY p_agent_decision_loops_update ON agent_decision_loops FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_agent_decision_loops_delete ON agent_decision_loops;
+CREATE POLICY p_agent_decision_loops_delete ON agent_decision_loops FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_agent_decision_loops_cron ON agent_decision_loops;
+CREATE POLICY p_agent_decision_loops_cron ON agent_decision_loops FOR ALL
   USING (current_setting('app.auth_op', true) = 'cron')
   WITH CHECK (current_setting('app.auth_op', true) = 'cron');
 

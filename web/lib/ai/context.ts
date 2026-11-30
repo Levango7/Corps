@@ -730,11 +730,18 @@ async function buildSection(
           where,
           take: max,
           orderBy: { joinedAt: "desc" },
-          select: { role: true, user: { select: { name: true, email: true } } },
+          select: {
+            role: true,
+            userId: true,
+            user: { select: { name: true, email: true } },
+          },
         }),
       ]);
+      // 决策执行需要可指派成员的真实 UUID；名称本身不能作为 assigneeId。
       const lines = items.map(
-        (m) => `- ${m.user.name ?? m.user.email ?? "未知用户"} (角色: ${m.role})`,
+        (m) =>
+          `- ${m.user.name ?? m.user.email ?? "未知用户"} <${m.user.email ?? "无邮箱"}> ` +
+          `(id: ${m.userId}, 角色: ${m.role})`,
       );
       return `## 成员（活跃）\n${lines.join("\n") || "无"}${truncationNote(total, max)}`;
     }
