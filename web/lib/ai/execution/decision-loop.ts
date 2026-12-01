@@ -27,6 +27,23 @@ export class DecisionLoopError extends Error {
   }
 }
 
+/**
+ * 同周生成权已被另一条手动/cron 请求占住。
+ * 这是「正在进行」而不是失败：调用方不应落 dead_letter，也不应把计划标记为失败。
+ */
+export class DecisionLoopBusyError extends DecisionLoopError {
+  constructor() {
+    super(409, "this week's decision is already being generated");
+    this.name = "DecisionLoopBusyError";
+  }
+}
+
+/** planning 只是模型生成阶段的占位状态，worker 只认 pending/processing。 */
+const PLANNING_STATUS = "planning";
+/** 进程在模型调用中死亡时，占位最多保留 10 分钟；超过后下一次运行可接管。 */
+const PLANNING_LEASE_MS = 10 * 60 * 1000;
+const EMPTY_PLAN = { summary: "", reasoning: "", actions: [] };
+
 export interface DecisionLoopInput {
   enabled: boolean;
   nextRunAt?: string;
@@ -165,14 +182,30 @@ async function recordDecisionLoopFailure(
   }
 }
 
-/**
- * 生成并持久化一次周运营决策执行。
- * 模型调用发生在 cron/API 的调用方上下文；本函数只负责受限计划与待执行记录。
- */
-export async function createWeeklyDecisionExecution(wid: string, userId: string, now = new Date()) {
-  await assertLoopActor(wid, userId);
-  const delegationId = weeklyDelegationId(now);
-  const existing = await runWithWorkspace(
+type WeeklyExecutionRow = Prisma.AgentExecutionGetPayload<object>;
+
+/** 时间戳条件用半开区间，避免数据库微秒精度与 JS 毫秒精度做精确相等比较。 */
+function timestampMatches(value: Date) {
+  return { gte: value, lt: new Date(value.getTime() + 1) };
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  // 鸭子类型而不是 instanceof：Prisma 的错误类在测试/不同客户端产物下可能不是同一个构造器，
+  // 但唯一键冲突的判据始终是 code === "P2002"。
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === "P2002"
+  );
+}
+
+async function findWeeklyExecution(
+  wid: string,
+  userId: string,
+  delegationId: string,
+): Promise<WeeklyExecutionRow | null> {
+  return runWithWorkspace(
     wid,
     (tx) =>
       tx.agentExecution.findUnique({
@@ -180,12 +213,123 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
       }),
     userId,
   );
-  if (existing) {
+}
+
+interface PlanningClaim {
+  id: string;
+  updatedAt: Date;
+}
+
+/**
+ * 在模型调用前先占用 `(workspaceId, delegationId)` 唯一键。
+ * `planning` 不会被 worker 认领，因此两个并发请求里只有一个能进入模型调用；
+ * 另一个拿到 409，而不是重复支付一次模型费用。
+ */
+async function acquirePlanningClaim(
+  wid: string,
+  userId: string,
+  delegationId: string,
+  now: Date,
+): Promise<
+  { kind: "existing"; row: WeeklyExecutionRow } | { kind: "claimed"; claim: PlanningClaim }
+> {
+  try {
+    const row = await runWithWorkspace(
+      wid,
+      (tx) =>
+        runWithAuthOpTx(tx, "cron", (tx2) =>
+          tx2.agentExecution.create({
+            data: {
+              workspaceId: wid,
+              delegationId,
+              actorId: userId,
+              input: WEEKLY_DECISION_INPUT,
+              plan: EMPTY_PLAN as unknown as Prisma.InputJsonValue,
+              sources: [] as unknown as Prisma.InputJsonValue,
+              status: PLANNING_STATUS,
+            },
+          }),
+        ),
+      userId,
+    );
+    return { kind: "claimed", claim: { id: row.id, updatedAt: row.updatedAt } };
+  } catch (error) {
+    if (!isUniqueViolation(error)) throw error;
+
+    const existing = await findWeeklyExecution(wid, userId, delegationId);
+    if (!existing) throw error;
     if (existing.actorId !== userId) {
       throw new DecisionLoopError(409, "this week's decision was created by another member");
     }
-    return existing;
+    if (existing.status !== PLANNING_STATUS) return { kind: "existing", row: existing };
+
+    // 进程在模型调用中死亡会留下 planning 占位；租约过期后允许接管一次。
+    const staleBefore = new Date(now.getTime() - PLANNING_LEASE_MS);
+    if (existing.updatedAt <= staleBefore) {
+      const takeover = await runWithWorkspace(
+        wid,
+        (tx) =>
+          runWithAuthOpTx(tx, "cron", (tx2) =>
+            tx2.agentExecution.updateMany({
+              // updatedAt 同时是租约令牌：模型调用超过租约后，旧持有者不能删除接管者的占位。
+              where: {
+                id: existing.id,
+                status: PLANNING_STATUS,
+                updatedAt: timestampMatches(existing.updatedAt),
+              },
+              data: { lastError: null },
+            }),
+          ),
+        userId,
+      );
+      if (takeover.count === 1) {
+        const claimed = await findWeeklyExecution(wid, userId, delegationId);
+        if (claimed) {
+          return { kind: "claimed", claim: { id: claimed.id, updatedAt: claimed.updatedAt } };
+        }
+      }
+    }
+    throw new DecisionLoopBusyError();
   }
+}
+
+/** 失败时只删除自己仍持有的 planning 占位；已接管/已完成的记录绝不覆盖。 */
+async function releasePlanningClaim(
+  wid: string,
+  userId: string,
+  claim: PlanningClaim,
+): Promise<void> {
+  try {
+    await runWithWorkspace(
+      wid,
+      (tx) =>
+        runWithAuthOpTx(tx, "cron", (tx2) =>
+          tx2.agentExecution.deleteMany({
+            where: {
+              id: claim.id,
+              status: PLANNING_STATUS,
+              actorId: userId,
+              updatedAt: timestampMatches(claim.updatedAt),
+            },
+          }),
+        ),
+      userId,
+    );
+  } catch (releaseError) {
+    console.error("[decision-loop] failed to release planning claim:", releaseError);
+  }
+}
+
+/**
+ * 生成并持久化一次周运营决策执行。
+ * 模型调用发生在 cron/API 的调用方上下文；本函数只负责受限计划与待执行记录。
+ */
+export async function createWeeklyDecisionExecution(wid: string, userId: string, now = new Date()) {
+  await assertLoopActor(wid, userId);
+  const delegationId = weeklyDelegationId(now);
+  const acquired = await acquirePlanningClaim(wid, userId, delegationId, now);
+  if (acquired.kind === "existing") return acquired.row;
+  const claim = acquired.claim;
 
   try {
     const tracked = await withUsageTracking(
@@ -232,13 +376,15 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
       async (tx) => {
         const resolvedActions = await resolveExecutionRecipients(tx, wid, actions);
         await assertExecutionMembers(tx, wid, resolvedActions);
-        return runWithAuthOpTx(tx, "cron", (tx2) =>
-          tx2.agentExecution.create({
-            data: {
-              workspaceId: wid,
-              delegationId,
+        return runWithAuthOpTx(tx, "cron", async (tx2) => {
+          const updated = await tx2.agentExecution.updateMany({
+            where: {
+              id: claim.id,
+              status: PLANNING_STATUS,
               actorId: userId,
-              input: WEEKLY_DECISION_INPUT,
+              updatedAt: timestampMatches(claim.updatedAt),
+            },
+            data: {
               plan: {
                 summary: tracked.plan!.summary,
                 reasoning: tracked.plan!.reasoning,
@@ -247,14 +393,25 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
               sources: [] as unknown as Prisma.InputJsonValue,
               inputTokens,
               outputTokens,
+              status: "pending",
+              nextAttemptAt: new Date(),
+              lastError: null,
+              attempts: 0,
             },
-          }),
-        );
+          });
+          if (updated.count !== 1) throw new DecisionLoopBusyError();
+          const row = await tx2.agentExecution.findUnique({ where: { id: claim.id } });
+          if (!row) throw new DecisionLoopError(409, "weekly decision claim disappeared");
+          return row;
+        });
       },
       userId,
     );
   } catch (error) {
-    await recordDecisionLoopFailure(wid, userId, now, error);
+    await releasePlanningClaim(wid, userId, claim);
+    if (!(error instanceof DecisionLoopBusyError)) {
+      await recordDecisionLoopFailure(wid, userId, now, error);
+    }
     throw error;
   }
 }
@@ -310,6 +467,9 @@ export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoo
       );
       generated++;
     } catch (error) {
+      // 另一条手动/cron 请求已持有本周生成权：不是失败，不写 dead_letter。
+      // 计划已在上面推进到下一周期，避免每分钟重试；本周结果由持有者落库。
+      if (error instanceof DecisionLoopBusyError) continue;
       failed++;
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 2000);
       await runWithAuthOp("cron", (tx) =>

@@ -265,6 +265,9 @@ async function getAgentExecutions(req: NextRequest) {
     tx.agentExecution.findMany({
       where: {
         workspaceId: wid,
+        // planning 是模型生成阶段的内部占位，不是用户可见的执行记录；
+        // 失败/成功会转成 pending 或 dead_letter 后再出现。
+        status: { not: "planning" },
         ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
       },
       orderBy: { createdAt: "desc" },
