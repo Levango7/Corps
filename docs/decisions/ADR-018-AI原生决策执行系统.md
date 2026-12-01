@@ -96,8 +96,9 @@ Corps 已具备任务、文档、决策、成员治理、通知和编辑器能�
 - 模型调用前先写 `planning` 占位占用同一唯一键；`planning` 不会被 worker 认领，因此手动
   运行与 cron 并发时只有一条请求能进入模型，另一条返回 409 而不落 `dead_letter`。占位用
   显式 `leaseUntil`（30 分钟）而不是 `updatedAt` 作为锁令牌；租约过期后只允许原执行者或
-  owner/admin 接管，避免普通成员改写他人记录归属。cron 会清理租约过期的跨周 planning
-  孤儿；执行列表与详情都不展示内部 `planning` 占位。
+  owner/admin 接管，避免普通成员改写他人记录归属。cron 清理租约过期的跨周 planning
+  孤儿（上一版无 `leaseUntil` 的占位按 `updatedAt` 年龄判断，不会误删刚创建的在途行；
+  清理失败只记日志，不阻塞到期计划）；执行列表与详情都不展示内部 `planning` 占位。
 - 该状态需要数据库约束同步：迁移 `20261201073000_allow_planning_status` 把
   `agent_executions_status_check` 扩展为允许 `planning`；CI 的 `prisma migrate deploy`
   与真实 PostgreSQL 集成测试会验证插入/推进。

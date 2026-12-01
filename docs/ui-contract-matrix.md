@@ -100,9 +100,10 @@ E2E_REAL_AI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 \
   调度和失败边界，不冒充真实用户价值。
 - 数据/权限：每工作区最多一条计划，`agent_decision_loops` 有 workspace RLS + cron 策略；
   配置 API 复用文档/任务创建权限；同一 ISO 周幂等，其他成员不能读取/覆盖该周执行。
-- 本批执行链单测 2 文件 22/22、面板 2/2，覆盖计划默认值、ISO 周幂等键、额度/失败
+- 本批执行链单测 2 文件 24/24、面板 2/2，覆盖计划默认值、ISO 周幂等键、额度/失败
   dead_letter、到期认领推进、创建者降级暂停、API 权限/409/所有权、面板 API 调用，
-  以及并发 planning 占位、stale 接管授权、cron 竞争跳过与迟到失败不落 dead_letter。
+  以及并发 planning 占位、stale 接管授权、NULL 租约兼容、cron 竞争跳过与迟到失败
+  不落 dead_letter。
 - 并发保护（2026-12-01）：模型调用前先写 `planning` 占位占用唯一周键；并发手动+cron
   只有一条进入模型，另一条 409 且不记失败；显式 30 分钟 `leaseUntil`，过期后只允许
   原执行者或 owner/admin 接管；cron 清理跨周过期占位；列表与详情隐藏内部 `planning`。

@@ -300,8 +300,12 @@ async function acquirePlanningClaim(
     }
 
     // 进程在模型调用中死亡会留下 planning 占位；租约过期后才允许接管。
-    // 接管资格：原执行者本人，或 owner/admin（覆盖计划所有权转移后的新身份）。
-    const leaseExpired = !existing.leaseUntil || existing.leaseUntil <= now;
+    // 兼容上一版没有 leaseUntil 的占位：按 updatedAt 年龄判断，绝不把刚创建
+    // 但没有租约的行当成过期（滚动发布窗口内可能仍有旧进程在模型调用中）。
+    const staleBefore = new Date(now.getTime() - PLANNING_LEASE_MS);
+    const leaseExpired = existing.leaseUntil
+      ? existing.leaseUntil <= now
+      : existing.updatedAt < staleBefore;
     if (!leaseExpired) {
       if (existing.actorId !== userId) throw new DecisionLoopOwnedByOtherError();
       throw new DecisionLoopBusyError();
@@ -320,7 +324,10 @@ async function acquirePlanningClaim(
               workspaceId: wid,
               status: PLANNING_STATUS,
               actorId: existing.actorId,
-              leaseUntil: { lte: now },
+              OR: [
+                { leaseUntil: { lte: now } },
+                { leaseUntil: null, updatedAt: { lt: staleBefore } },
+              ],
             },
             data: { lastError: null, actorId: userId, leaseUntil: nextLease },
           }),
@@ -481,17 +488,23 @@ export interface DecisionLoopRunStats {
  */
 export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoopRunStats> {
   // 进程死亡会留下过期的 planning 占位；每周键翻篇后它们不会再被当前周查询命中。
-  // 有界清理只删租约已过期（或缺失租约）的内部占位，不触碰 pending/processing。
-  const swept = await runWithAuthOp("cron", (tx) =>
-    tx.agentExecution.deleteMany({
-      where: {
-        status: PLANNING_STATUS,
-        OR: [{ leaseUntil: { lte: now } }, { leaseUntil: null }],
-      },
-    }),
-  );
-  if (swept.count > 0) {
-    console.warn("[decision-loop] cleared stale planning claims:", swept.count);
+  // 有界清理只删租约已过期（或上一版无租约且 updatedAt 已过租约时长）的内部占位，
+  // 不触碰 pending/processing；清理失败只记日志，不能拖垮本次 cron 调度。
+  const staleBefore = new Date(now.getTime() - PLANNING_LEASE_MS);
+  try {
+    const swept = await runWithAuthOp("cron", (tx) =>
+      tx.agentExecution.deleteMany({
+        where: {
+          status: PLANNING_STATUS,
+          OR: [{ leaseUntil: { lte: now } }, { leaseUntil: null, updatedAt: { lt: staleBefore } }],
+        },
+      }),
+    );
+    if (swept.count > 0) {
+      console.warn("[decision-loop] cleared stale planning claims:", swept.count);
+    }
+  } catch (sweepError) {
+    console.error("[decision-loop] stale planning sweep failed:", sweepError);
   }
 
   const due = await runWithAuthOp("cron", (tx) =>
