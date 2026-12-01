@@ -716,6 +716,10 @@ jobs:
         working-directory: .
         shell: bash
         run: docker build -t nexusloom:staging ./nexusloom-src
+      - name: Pull PostgreSQL image
+        working-directory: .
+        shell: bash
+        run: docker pull postgres:18-alpine
       - name: Run full-chain integration
         working-directory: .
         shell: bash
