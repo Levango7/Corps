@@ -221,15 +221,15 @@ describe("weekly decision loop service", () => {
     expect(mocks.deleteExecution).not.toHaveBeenCalled();
   });
 
-  it("stale planning 占位可由下一次运行接管", async () => {
+  it("stale planning 占位可由下一次运行接管（含所有权转移）", async () => {
     mocks.createExecution.mockRejectedValue({ code: "P2002" });
     const stale = {
       id: "execution-1",
-      actorId: "user-1",
+      actorId: "user-2",
       status: "planning",
       updatedAt: new Date(now.getTime() - 11 * 60 * 1000),
     };
-    const claimed = { ...stale, updatedAt: now };
+    const claimed = { ...stale, actorId: "user-1", updatedAt: now };
     const final = { id: "execution-1", status: "pending" };
     mocks.findExecution
       .mockResolvedValueOnce(stale)
@@ -250,6 +250,7 @@ describe("weekly decision loop service", () => {
         lt: new Date(stale.updatedAt.getTime() + 1),
       },
     });
+    expect(mocks.updateExecution.mock.calls[0]![0].data).toMatchObject({ actorId: "user-1" });
     expect(mocks.deleteExecution).not.toHaveBeenCalled();
   });
 

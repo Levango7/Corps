@@ -258,12 +258,16 @@ async function acquirePlanningClaim(
 
     const existing = await findWeeklyExecution(wid, userId, delegationId);
     if (!existing) throw error;
-    if (existing.actorId !== userId) {
-      throw new DecisionLoopError(409, "this week's decision was created by another member");
+    if (existing.status !== PLANNING_STATUS) {
+      if (existing.actorId !== userId) {
+        throw new DecisionLoopError(409, "this week's decision was created by another member");
+      }
+      return { kind: "existing", row: existing };
     }
-    if (existing.status !== PLANNING_STATUS) return { kind: "existing", row: existing };
 
-    // 进程在模型调用中死亡会留下 planning 占位；租约过期后允许接管一次。
+    // 进程在模型调用中死亡会留下 planning 占位；租约过期后允许当前有写权限的
+    // 执行身份接管（包括 owner/admin 转移计划后的新 createdBy）。接管时同时改 actorId，
+    // 使旧的迟到请求无法用旧 updatedAt/actorId 覆盖或删除新占位。
     const staleBefore = new Date(now.getTime() - PLANNING_LEASE_MS);
     if (existing.updatedAt <= staleBefore) {
       const takeover = await runWithWorkspace(
@@ -277,7 +281,7 @@ async function acquirePlanningClaim(
                 status: PLANNING_STATUS,
                 updatedAt: timestampMatches(existing.updatedAt),
               },
-              data: { lastError: null },
+              data: { lastError: null, actorId: userId },
             }),
           ),
         userId,
@@ -288,6 +292,9 @@ async function acquirePlanningClaim(
           return { kind: "claimed", claim: { id: claimed.id, updatedAt: claimed.updatedAt } };
         }
       }
+    }
+    if (existing.actorId !== userId) {
+      throw new DecisionLoopError(409, "this week's decision was created by another member");
     }
     throw new DecisionLoopBusyError();
   }
