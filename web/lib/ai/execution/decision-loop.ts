@@ -28,20 +28,38 @@ export class DecisionLoopError extends Error {
 }
 
 /**
- * 同周生成权已被另一条手动/cron 请求占住。
- * 这是「正在进行」而不是失败：调用方不应落 dead_letter，也不应把计划标记为失败。
+ * 同周唯一键已被占用。对 API 是 409，对 cron 是「本周已有结果/正在生成」而非失败。
  */
-export class DecisionLoopBusyError extends DecisionLoopError {
+export class DecisionLoopContentionError extends DecisionLoopError {
+  constructor(message: string) {
+    super(409, message);
+    this.name = "DecisionLoopContentionError";
+  }
+}
+
+/** 本次请求自己是同周的当前生成者，只是另一个并发请求正在模型调用中。 */
+export class DecisionLoopBusyError extends DecisionLoopContentionError {
   constructor() {
-    super(409, "this week's decision is already being generated");
+    super("this week's decision is already being generated");
     this.name = "DecisionLoopBusyError";
+  }
+}
+
+/** 同周记录由其他成员持有；手动 API 返回 409，cron 只跳过不记失败。 */
+export class DecisionLoopOwnedByOtherError extends DecisionLoopContentionError {
+  constructor() {
+    super("this week's decision was created by another member");
+    this.name = "DecisionLoopOwnedByOtherError";
   }
 }
 
 /** planning 只是模型生成阶段的占位状态，worker 只认 pending/processing。 */
 const PLANNING_STATUS = "planning";
-/** 进程在模型调用中死亡时，占位最多保留 10 分钟；超过后下一次运行可接管。 */
-const PLANNING_LEASE_MS = 10 * 60 * 1000;
+/**
+ * 模型调用自身的超时是 30s/60s（主备各一次），30 分钟租约足以覆盖。
+ * 若进程在租约内死亡，下一次运行可接管；超过租约的占位由 cron 清掉。
+ */
+const PLANNING_LEASE_MS = 30 * 60 * 1000;
 const EMPTY_PLAN = { summary: "", reasoning: "", actions: [] };
 
 export interface DecisionLoopInput {
@@ -81,7 +99,7 @@ function validDate(value: string): Date {
 }
 
 /** cron 不能沿用已移除/已降级成员的身份写入；计划执行身份每次运行都要复核。 */
-async function assertLoopActor(wid: string, userId: string): Promise<void> {
+async function assertLoopActor(wid: string, userId: string): Promise<string> {
   const member = await runWithWorkspace(
     wid,
     (tx) =>
@@ -94,6 +112,7 @@ async function assertLoopActor(wid: string, userId: string): Promise<void> {
   if (!member || member.role === "viewer") {
     throw new DecisionLoopError(403, "decision loop owner is no longer allowed to write");
   }
+  return member.role;
 }
 
 export async function getDecisionLoop(wid: string, userId: string) {
@@ -217,22 +236,38 @@ async function findWeeklyExecution(
 
 interface PlanningClaim {
   id: string;
-  updatedAt: Date;
+  leaseUntil: Date;
+}
+
+function planningLease(row: WeeklyExecutionRow): Date {
+  if (!row.leaseUntil) {
+    throw new DecisionLoopError(409, "weekly decision claim has no lease");
+  }
+  return row.leaseUntil;
+}
+
+function isPrivilegedRole(role: string): boolean {
+  return role === "owner" || role === "admin";
 }
 
 /**
  * 在模型调用前先占用 `(workspaceId, delegationId)` 唯一键。
  * `planning` 不会被 worker 认领，因此两个并发请求里只有一个能进入模型调用；
  * 另一个拿到 409，而不是重复支付一次模型费用。
+ *
+ * 租约显式写入 `leaseUntil`，不复用 `updatedAt` 作为锁令牌。只有原执行者或
+ * owner/admin 能接管过期占位；普通成员不能改写他人记录的归属。
  */
 async function acquirePlanningClaim(
   wid: string,
   userId: string,
+  role: string,
   delegationId: string,
   now: Date,
 ): Promise<
   { kind: "existing"; row: WeeklyExecutionRow } | { kind: "claimed"; claim: PlanningClaim }
 > {
+  const nextLease = new Date(now.getTime() + PLANNING_LEASE_MS);
   try {
     const row = await runWithWorkspace(
       wid,
@@ -247,83 +282,91 @@ async function acquirePlanningClaim(
               plan: EMPTY_PLAN as unknown as Prisma.InputJsonValue,
               sources: [] as unknown as Prisma.InputJsonValue,
               status: PLANNING_STATUS,
+              leaseUntil: nextLease,
             },
           }),
         ),
       userId,
     );
-    return { kind: "claimed", claim: { id: row.id, updatedAt: row.updatedAt } };
+    return { kind: "claimed", claim: { id: row.id, leaseUntil: planningLease(row) } };
   } catch (error) {
     if (!isUniqueViolation(error)) throw error;
 
     const existing = await findWeeklyExecution(wid, userId, delegationId);
     if (!existing) throw error;
     if (existing.status !== PLANNING_STATUS) {
-      if (existing.actorId !== userId) {
-        throw new DecisionLoopError(409, "this week's decision was created by another member");
-      }
+      if (existing.actorId !== userId) throw new DecisionLoopOwnedByOtherError();
       return { kind: "existing", row: existing };
     }
 
-    // 进程在模型调用中死亡会留下 planning 占位；租约过期后允许当前有写权限的
-    // 执行身份接管（包括 owner/admin 转移计划后的新 createdBy）。接管时同时改 actorId，
-    // 使旧的迟到请求无法用旧 updatedAt/actorId 覆盖或删除新占位。
-    const staleBefore = new Date(now.getTime() - PLANNING_LEASE_MS);
-    if (existing.updatedAt <= staleBefore) {
-      const takeover = await runWithWorkspace(
-        wid,
-        (tx) =>
-          runWithAuthOpTx(tx, "cron", (tx2) =>
-            tx2.agentExecution.updateMany({
-              // updatedAt 同时是租约令牌：模型调用超过租约后，旧持有者不能删除接管者的占位。
-              where: {
-                id: existing.id,
-                status: PLANNING_STATUS,
-                updatedAt: timestampMatches(existing.updatedAt),
-              },
-              data: { lastError: null, actorId: userId },
-            }),
-          ),
-        userId,
-      );
-      if (takeover.count === 1) {
-        const claimed = await findWeeklyExecution(wid, userId, delegationId);
-        if (claimed) {
-          return { kind: "claimed", claim: { id: claimed.id, updatedAt: claimed.updatedAt } };
-        }
+    // 进程在模型调用中死亡会留下 planning 占位；租约过期后才允许接管。
+    // 接管资格：原执行者本人，或 owner/admin（覆盖计划所有权转移后的新身份）。
+    const leaseExpired = !existing.leaseUntil || existing.leaseUntil <= now;
+    if (!leaseExpired) {
+      if (existing.actorId !== userId) throw new DecisionLoopOwnedByOtherError();
+      throw new DecisionLoopBusyError();
+    }
+    if (existing.actorId !== userId && !isPrivilegedRole(role)) {
+      throw new DecisionLoopOwnedByOtherError();
+    }
+
+    const takeover = await runWithWorkspace(
+      wid,
+      (tx) =>
+        runWithAuthOpTx(tx, "cron", (tx2) =>
+          tx2.agentExecution.updateMany({
+            where: {
+              id: existing.id,
+              workspaceId: wid,
+              status: PLANNING_STATUS,
+              actorId: existing.actorId,
+              leaseUntil: { lte: now },
+            },
+            data: { lastError: null, actorId: userId, leaseUntil: nextLease },
+          }),
+        ),
+      userId,
+    );
+    if (takeover.count === 1) {
+      const claimed = await findWeeklyExecution(wid, userId, delegationId);
+      if (claimed) {
+        return { kind: "claimed", claim: { id: claimed.id, leaseUntil: planningLease(claimed) } };
       }
     }
-    if (existing.actorId !== userId) {
-      throw new DecisionLoopError(409, "this week's decision was created by another member");
-    }
-    throw new DecisionLoopBusyError();
+    throw new DecisionLoopContentionError("this week's decision claim changed hands");
   }
 }
 
-/** 失败时只删除自己仍持有的 planning 占位；已接管/已完成的记录绝不覆盖。 */
+/**
+ * 失败时只删除自己仍持有的 planning 占位；已接管/已完成的记录绝不覆盖。
+ * 返回 true 表示确实删除了自己的占位，调用方才有资格写本次失败审计。
+ */
 async function releasePlanningClaim(
   wid: string,
   userId: string,
   claim: PlanningClaim,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await runWithWorkspace(
+    const released = await runWithWorkspace(
       wid,
       (tx) =>
         runWithAuthOpTx(tx, "cron", (tx2) =>
           tx2.agentExecution.deleteMany({
             where: {
               id: claim.id,
+              workspaceId: wid,
               status: PLANNING_STATUS,
               actorId: userId,
-              updatedAt: timestampMatches(claim.updatedAt),
+              leaseUntil: timestampMatches(claim.leaseUntil),
             },
           }),
         ),
       userId,
     );
+    return released.count === 1;
   } catch (releaseError) {
     console.error("[decision-loop] failed to release planning claim:", releaseError);
+    return false;
   }
 }
 
@@ -332,9 +375,9 @@ async function releasePlanningClaim(
  * 模型调用发生在 cron/API 的调用方上下文；本函数只负责受限计划与待执行记录。
  */
 export async function createWeeklyDecisionExecution(wid: string, userId: string, now = new Date()) {
-  await assertLoopActor(wid, userId);
+  const actorRole = await assertLoopActor(wid, userId);
   const delegationId = weeklyDelegationId(now);
-  const acquired = await acquirePlanningClaim(wid, userId, delegationId, now);
+  const acquired = await acquirePlanningClaim(wid, userId, actorRole, delegationId, now);
   if (acquired.kind === "existing") return acquired.row;
   const claim = acquired.claim;
 
@@ -387,9 +430,10 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
           const updated = await tx2.agentExecution.updateMany({
             where: {
               id: claim.id,
+              workspaceId: wid,
               status: PLANNING_STATUS,
               actorId: userId,
-              updatedAt: timestampMatches(claim.updatedAt),
+              leaseUntil: timestampMatches(claim.leaseUntil),
             },
             data: {
               plan: {
@@ -402,6 +446,7 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
               outputTokens,
               status: "pending",
               nextAttemptAt: new Date(),
+              leaseUntil: null,
               lastError: null,
               attempts: 0,
             },
@@ -415,8 +460,9 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
       userId,
     );
   } catch (error) {
-    await releasePlanningClaim(wid, userId, claim);
-    if (!(error instanceof DecisionLoopBusyError)) {
+    const released = await releasePlanningClaim(wid, userId, claim);
+    // 占位已被接管时，说明另一执行者仍持有本周记录；迟到失败不能再写 dead_letter。
+    if (released && !(error instanceof DecisionLoopContentionError)) {
       await recordDecisionLoopFailure(wid, userId, now, error);
     }
     throw error;
@@ -434,6 +480,20 @@ export interface DecisionLoopRunStats {
  * 模型/权限失败会留下 dead_letter 记录并推进计划，避免每分钟重复收费。
  */
 export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoopRunStats> {
+  // 进程死亡会留下过期的 planning 占位；每周键翻篇后它们不会再被当前周查询命中。
+  // 有界清理只删租约已过期（或缺失租约）的内部占位，不触碰 pending/processing。
+  const swept = await runWithAuthOp("cron", (tx) =>
+    tx.agentExecution.deleteMany({
+      where: {
+        status: PLANNING_STATUS,
+        OR: [{ leaseUntil: { lte: now } }, { leaseUntil: null }],
+      },
+    }),
+  );
+  if (swept.count > 0) {
+    console.warn("[decision-loop] cleared stale planning claims:", swept.count);
+  }
+
   const due = await runWithAuthOp("cron", (tx) =>
     tx.agentDecisionLoop.findMany({
       where: { enabled: true, nextRunAt: { lte: now } },
@@ -450,6 +510,7 @@ export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoo
       tx.agentDecisionLoop.updateMany({
         where: {
           id: schedule.id,
+          workspaceId: schedule.workspaceId,
           enabled: true,
           // 用 <= now 做条件认领而不是精确时间相等：数据库时间戳可能是微秒精度，
           // Prisma 读取后只保留毫秒，精确相等会让计划永远认领失败。
@@ -468,20 +529,20 @@ export async function runDueDecisionLoops(now = new Date()): Promise<DecisionLoo
       );
       await runWithAuthOp("cron", (tx) =>
         tx.agentDecisionLoop.update({
-          where: { id: schedule.id },
+          where: { id: schedule.id, workspaceId: schedule.workspaceId },
           data: { lastExecutionId: execution.id, lastError: null },
         }),
       );
       generated++;
     } catch (error) {
-      // 另一条手动/cron 请求已持有本周生成权：不是失败，不写 dead_letter。
-      // 计划已在上面推进到下一周期，避免每分钟重试；本周结果由持有者落库。
-      if (error instanceof DecisionLoopBusyError) continue;
+      // 同周唯一键由另一条手动/cron 请求持有（生成中或已生成）：不是失败，
+      // 不写 dead_letter。计划已在上面推进到下一周期，本周结果由持有者落库。
+      if (error instanceof DecisionLoopContentionError) continue;
       failed++;
       const message = (error instanceof Error ? error.message : String(error)).slice(0, 2000);
       await runWithAuthOp("cron", (tx) =>
         tx.agentDecisionLoop.update({
-          where: { id: schedule.id },
+          where: { id: schedule.id, workspaceId: schedule.workspaceId },
           data: {
             lastError: message,
             ...(error instanceof DecisionLoopError && error.status === 403

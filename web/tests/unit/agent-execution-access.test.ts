@@ -100,7 +100,12 @@ describe("decision execution record access", () => {
     );
     expect(response.status).toBe(404);
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { id: executionId, workspaceId: wid, actorId: "user-1" },
+      where: {
+        id: executionId,
+        workspaceId: wid,
+        status: { not: "planning" },
+        actorId: "user-1",
+      },
     });
   });
 
