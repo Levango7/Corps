@@ -425,12 +425,14 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
         assertCitationRange(action.message, sourceCount);
       }
     }
-    // 回访段由服务端追加，先剥离模型伪造的同名段；引文范围校验已在追加前完成。
-    const actionsWithFollowUp = actions.map((action) =>
-      action.type === "createDocument"
-        ? { ...action, markdown: appendFollowUpSection(action.markdown, followUpMarkdown) }
-        : action,
-    );
+    // 回访段由服务端追加到第一份决策文档，先剥离模型伪造的同名段；
+    // 引文范围校验已在追加前完成。多文档时只挂一次，避免重复。
+    let followUpAttached = false;
+    const actionsWithFollowUp = actions.map((action) => {
+      if (action.type !== "createDocument" || followUpAttached) return action;
+      followUpAttached = true;
+      return { ...action, markdown: appendFollowUpSection(action.markdown, followUpMarkdown) };
+    });
 
     return await runWithWorkspace(
       wid,
