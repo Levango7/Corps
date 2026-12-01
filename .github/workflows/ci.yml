@@ -681,6 +681,56 @@ jobs:
             rm -f next-dev.pid
           fi
 
+  # Corps ↔ Nexusloom 交付全链路（issue #402）：真实 PostgreSQL + 真实
+  # Admin API/worker + 本地确定性 mock LLM。脚本自带临时容器与清理；
+  # 失败时把 Corps/Nexusloom/worker/PostgreSQL 脱敏日志固定写到
+  # .deliverable-it-logs/，由本 job 上传为 artifact。
+  # 不依赖外网：不拉取模型、不调用真实搜索/下载；不使用付费密钥。
+  deliverable-fullchain:
+    name: Deliverable Fullchain
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npx prisma generate
+      # 固定 Nexusloom 源码提交，保证全链路 sidecar 行为可复现。
+      - name: Checkout Nexusloom source (pinned)
+        uses: actions/checkout@v7
+        with:
+          repository: Levango7/nexusloom
+          ref: dc2c20f3c0e731f14aceb3d415f8d54c260f58d7
+          path: nexusloom-src
+          persist-credentials: false
+      - name: Build Nexusloom sidecar image
+        working-directory: .
+        shell: bash
+        run: docker build -t nexusloom:staging ./nexusloom-src
+      - name: Run full-chain integration
+        working-directory: .
+        shell: bash
+        run: bash scripts/deliverable-integration.sh
+        env:
+          NEXUSLOOM_IMAGE: nexusloom:staging
+      - name: Upload full-chain failure logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: deliverable-fullchain-logs
+          path: ../.deliverable-it-logs/
+          retention-days: 7
+          if-no-files-found: warn
+
   # E2E 生产构建验证：集成测试此前只在 next dev（dev server）上运行过，
   # 本 job 用 npx next build + next start 对生产构建产物做端到端验证，
   # 弥补"dev server 通过 ≠ 生产构建可用"的缺口（如 standalone/turbopack 差异、

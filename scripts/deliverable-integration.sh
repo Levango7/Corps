@@ -57,6 +57,11 @@ for dir in state versions output logs checkpoints data; do
   mkdir -p "${TMP}/${dir}"
 done
 
+# CI 失败取证：脱敏日志固定落在这里，由 workflow 上传为 artifact。
+ARTIFACT_DIR="$ROOT/.deliverable-it-logs"
+rm -rf "${ARTIFACT_DIR}"
+mkdir -p "${ARTIFACT_DIR}"
+
 MSYS_NO_PATHCONV=1 docker run --rm --pull=never --entrypoint cat \
   "${LOOM_IMAGE}" packs/docgen/pipelines/docgen.yaml >"${TMP}/docgen.yaml"
 python - "${TMP}/docgen.yaml" <<'PY'
@@ -107,6 +112,16 @@ else
   winpath() { printf '%s' "$1"; }
 fi
 
+save_logs() {
+  [ -d "${TMP}" ] || return 0
+  mkdir -p "${ARTIFACT_DIR}"
+  sanitize <"${TMP}/corps.log" >"${ARTIFACT_DIR}/corps.log" || true
+  sanitize <"${TMP}/mock-llm.log" >"${ARTIFACT_DIR}/mock-llm.log" || true
+  docker logs "${PG}" 2>&1 | sanitize >"${ARTIFACT_DIR}/postgres.log" || true
+  docker logs "${LOOM_ADMIN}" 2>&1 | sanitize >"${ARTIFACT_DIR}/nexusloom-admin.log" || true
+  docker logs "${LOOM_WORKER}" 2>&1 | sanitize >"${ARTIFACT_DIR}/nexusloom-worker.log" || true
+}
+
 cleanup() {
   if [ -n "${CORPS_PID}" ]; then
     kill "${CORPS_PID}" 2>/dev/null || true
@@ -116,6 +131,7 @@ cleanup() {
     kill "${MOCK_PID}" 2>/dev/null || true
     wait "${MOCK_PID}" 2>/dev/null || true
   fi
+  save_logs
   docker rm -f "${LOOM_WORKER}" "${LOOM_ADMIN}" "${PG}" >/dev/null 2>&1 || true
   docker network rm "${NET}" >/dev/null 2>&1 || true
   rm -rf "${TMP}"

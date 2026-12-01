@@ -98,6 +98,8 @@ __pycache__/
 # 通配覆盖所有后缀：实际出现过 .tmp-fake/（目录）、.tmp-pf.err、.tmp-pf.out，
 # 原按后缀列举的规则匹配不到它们（.err/.out 不在列表内，目录也不匹配）
 .tmp-*
+# 全链路集成脚本失败时留下的脱敏日志（CI 产物用，不入库）
+.deliverable-it-logs/
 # Next.js 构建的过期产物目录（本机 build 被中断时留下，形如 .next.stale.<数字>）
 web/.next.stale.*
 
