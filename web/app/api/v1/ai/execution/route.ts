@@ -1,0 +1,278 @@
+import { NextRequest, NextResponse } from "next/server";
+import { Prisma } from "@prisma/client";
+import { z } from "zod";
+import {
+  getUserId,
+  unauthorizedResponse,
+  aiNotConfiguredResponse,
+  isAiConfigured,
+  aiQuotaExceededResponse,
+} from "@/lib/ai/shared";
+import { withUsageTracking } from "@/lib/ai/usage-middleware";
+import { suggestOrchestrationWithUsage } from "@/lib/ai/orchestrator";
+import { requirePermission } from "@/lib/permissions";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { getWorkspaceContextV2, runWithWorkspace, runWithAuthOpTx } from "@/lib/auth";
+import { authFailure } from "@/lib/auth-response";
+import { apiMsg } from "@/lib/api-messages";
+import { withRed } from "@/lib/red-metrics";
+import {
+  assertExecutionMembers,
+  assertExecutionPlan,
+  resolveExecutionRecipients,
+  ExecutionPlanError,
+  EXECUTION_MAX_INPUT_TOKENS,
+  EXECUTION_MAX_OUTPUT_TOKENS,
+} from "@/lib/ai/execution/plan";
+import {
+  appendSourceEvidence,
+  assertCitationRange,
+  assertSourceCitations,
+  stripReservedEvidenceSection,
+  ExecutionSourceError,
+  EXECUTION_MAX_SOURCES,
+  EXECUTION_SOURCE_TYPES,
+  loadExecutionSources,
+} from "@/lib/ai/execution/sources";
+
+const executionSourceSchema = z.object({
+  type: z.enum(EXECUTION_SOURCE_TYPES),
+  id: z.string().uuid(),
+});
+
+const postSchema = z
+  .object({
+    wid: z.string().uuid(),
+    delegationId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+    input: z.string().trim().min(1).max(2000),
+    sources: z.array(executionSourceSchema).max(EXECUTION_MAX_SOURCES).default([]),
+  })
+  .refine((value) => !value.delegationId.startsWith("weekly-"), {
+    message: "weekly delegation IDs are reserved for the decision loop",
+  });
+
+async function postAgentExecution(req: NextRequest) {
+  const userId = await getUserId(req);
+  if (!userId) return unauthorizedResponse(req);
+
+  let body: z.infer<typeof postSchema>;
+  try {
+    body = postSchema.parse(await req.json());
+  } catch {
+    return NextResponse.json(
+      { code: 400, message: apiMsg(req, "invalidBody"), data: null },
+      { status: 400 },
+    );
+  }
+
+  const ctx = await getWorkspaceContextV2(req, body.wid);
+  if (!ctx) {
+    return NextResponse.json(
+      { code: 500, message: apiMsg(req, "internalError"), data: null },
+      { status: 500 },
+    );
+  }
+  if (!ctx.ok) return authFailure(ctx, req);
+  for (const [module, action] of [
+    ["ai", "create"],
+    ["documents", "create"],
+    ["tasks", "create"],
+  ] as const) {
+    const denied = await requirePermission(ctx, module, action, req);
+    if (denied) return denied;
+  }
+
+  // 查重必须先于模型调用：重试不增加费用，也不产生第二份执行记录。
+  const existing = await runWithWorkspace(body.wid, async (tx) =>
+    tx.agentExecution.findUnique({
+      where: {
+        workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
+      },
+    }),
+  );
+  if (existing) {
+    // delegationId 是客户端生成的，但幂等记录可能含决策文档正文与材料元数据。
+    // 只允许原发起人重放；其他成员即使猜到 ID 也不能借此读取记录。
+    if (existing.actorId !== ctx.payload.sub) {
+      return NextResponse.json(
+        { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
+        { status: 409 },
+      );
+    }
+    return NextResponse.json({ code: 200, data: existing, message: apiMsg(req, "ok") });
+  }
+  if (!isAiConfigured()) return aiNotConfiguredResponse(req);
+
+  const limited = await checkRateLimit(req, "ai-decision-execution", {
+    windowMs: 60_000,
+    max: 3,
+  });
+  if (limited) return limited;
+
+  try {
+    // 材料在模型调用前读取；越权、跨工作区或已删除材料直接 422，不产生模型费用。
+    const sourceBundle = await loadExecutionSources(
+      body.wid,
+      ctx.payload.sub,
+      ctx.member.role,
+      body.sources,
+    );
+
+    const tracked = await withUsageTracking(
+      {
+        workspaceId: body.wid,
+        userId: ctx.payload.sub,
+        capability: "decision_execution",
+        model: "deepseek-reasoner",
+      },
+      async () => {
+        const generated = await suggestOrchestrationWithUsage(
+          body.wid,
+          ctx.payload.sub,
+          body.input,
+          {
+            mode: "execution",
+            sourcesMarkdown: sourceBundle.prompt,
+          },
+        );
+        return { result: generated, usage: generated.usage };
+      },
+    );
+    if (!tracked.plan) {
+      return NextResponse.json(
+        { code: 502, message: apiMsg(req, "aiOutputFormatError"), data: null },
+        { status: 502 },
+      );
+    }
+    const inputTokens = tracked.usage?.inputTokens ?? 0;
+    const outputTokens = tracked.usage?.outputTokens ?? 0;
+    if (inputTokens > EXECUTION_MAX_INPUT_TOKENS || outputTokens > EXECUTION_MAX_OUTPUT_TOKENS) {
+      return NextResponse.json(
+        { code: 429, message: apiMsg(req, "aiQuotaExceeded"), data: null },
+        { status: 429 },
+      );
+    }
+
+    const sourceCount = sourceBundle.refs.length;
+    assertCitationRange(tracked.plan.summary, sourceCount);
+    assertCitationRange(tracked.plan.reasoning, sourceCount);
+    const plannedActions = assertExecutionPlan(tracked.plan);
+    for (const action of plannedActions) {
+      if (action.type === "createDocument") {
+        assertCitationRange(action.title, sourceCount);
+        assertSourceCitations(action.markdown, sourceCount);
+      } else if (action.type === "createTask") {
+        assertCitationRange(action.title, sourceCount);
+        assertCitationRange(action.description, sourceCount);
+      } else if (action.type === "notify") {
+        assertCitationRange(action.message, sourceCount);
+      }
+    }
+    const actions = plannedActions.map((action) =>
+      action.type === "createDocument"
+        ? {
+            ...action,
+            markdown: appendSourceEvidence(
+              stripReservedEvidenceSection(action.markdown),
+              sourceBundle.refs,
+            ),
+          }
+        : action,
+    );
+    const created = await runWithWorkspace(body.wid, async (tx) => {
+      const resolvedActions = await resolveExecutionRecipients(tx, body.wid, actions);
+      await assertExecutionMembers(tx, body.wid, resolvedActions);
+      return runWithAuthOpTx(tx, "cron", async (tx2) =>
+        tx2.agentExecution.create({
+          data: {
+            workspaceId: body.wid,
+            delegationId: body.delegationId,
+            actorId: ctx.payload.sub,
+            input: body.input,
+            plan: {
+              summary: tracked.plan!.summary,
+              reasoning: tracked.plan!.reasoning,
+              actions: resolvedActions,
+            } as unknown as Prisma.InputJsonValue,
+            sources: sourceBundle.refs as unknown as Prisma.InputJsonValue,
+            inputTokens,
+            outputTokens,
+          },
+        }),
+      );
+    });
+    return NextResponse.json({ code: 200, data: created, message: apiMsg(req, "ok") });
+  } catch (error) {
+    if (error instanceof ExecutionSourceError) {
+      return NextResponse.json(
+        { code: 422, message: apiMsg(req, "executionSourceError"), data: null },
+        { status: 422 },
+      );
+    }
+    if (error instanceof ExecutionPlanError) {
+      return NextResponse.json({ code: 422, message: error.message, data: null }, { status: 422 });
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+      const duplicate = await runWithWorkspace(body.wid, async (tx) =>
+        tx.agentExecution.findUnique({
+          where: {
+            workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
+          },
+        }),
+      );
+      if (duplicate) {
+        if (duplicate.actorId !== ctx.payload.sub) {
+          return NextResponse.json(
+            { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
+            { status: 409 },
+          );
+        }
+        return NextResponse.json({ code: 200, data: duplicate, message: apiMsg(req, "ok") });
+      }
+    }
+    const quotaGuard = aiQuotaExceededResponse(req, error);
+    if (quotaGuard) return quotaGuard;
+    console.error("[POST ai/execution] error:", error);
+    return NextResponse.json(
+      { code: 500, message: apiMsg(req, "internalError"), data: null },
+      { status: 500 },
+    );
+  }
+}
+
+async function getAgentExecutions(req: NextRequest) {
+  const userId = await getUserId(req);
+  if (!userId) return unauthorizedResponse(req);
+  const wid = new URL(req.url).searchParams.get("wid");
+  if (!wid || !z.string().uuid().safeParse(wid).success) {
+    return NextResponse.json(
+      { code: 400, message: apiMsg(req, "invalidBody"), data: null },
+      { status: 400 },
+    );
+  }
+  const ctx = await getWorkspaceContextV2(req, wid);
+  if (!ctx) {
+    return NextResponse.json(
+      { code: 500, message: apiMsg(req, "internalError"), data: null },
+      { status: 500 },
+    );
+  }
+  if (!ctx.ok) return authFailure(ctx, req);
+  // 执行记录含决策文档正文与产出详情，不能作为全工作区广播面。
+  // owner/admin 保留审计视角，其他角色只看自己发起的委托。
+  const isPrivileged = ctx.member.role === "owner" || ctx.member.role === "admin";
+  const items = await runWithWorkspace(wid, async (tx) =>
+    tx.agentExecution.findMany({
+      where: {
+        workspaceId: wid,
+        ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
+      },
+      orderBy: { createdAt: "desc" },
+      take: 50,
+    }),
+  );
+  return NextResponse.json({ code: 200, data: { items }, message: apiMsg(req, "ok") });
+}
+
+export const POST = withRed(postAgentExecution);
+export const GET = withRed(getAgentExecutions);

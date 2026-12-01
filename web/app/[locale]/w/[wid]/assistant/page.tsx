@@ -1,31 +1,31 @@
 "use client";
 
 /**
- * AI 助理对话页面 · /w/[wid]/assistant
- *
- * 直接渲染 AssistantPanel（消息列表 + 输入框 + 建议卡片）。
- * params 解构模式参考 app/[locale]/w/[wid]/ai-tools/page.tsx（use client + use(params)）。
+ * AI 决策执行中心 · /w/[wid]/assistant
+ * 旧对话保留在 /assistant/chat；首页只呈现委托、执行证据和撤销。
  */
 
 import { use } from "react";
 import dynamic from "next/dynamic";
 import AiNotConfiguredBanner from "@/components/ai/AiNotConfiguredBanner";
 
-// P0-2: code splitting — AssistantPanel 改为 dynamic import 懒加载
-const AssistantPanel = dynamic(
-  () => import("@/components/ai/AssistantPanel").then((m) => m.AssistantPanel),
-  {
-    ssr: false,
-    loading: () => <div className="animate-pulse h-32 rounded-lg bg-[var(--surface-2)]" />,
-  },
-);
+const DecisionLoopPanel = dynamic(() => import("@/components/ai/DecisionLoopPanel"), {
+  ssr: false,
+  loading: () => <div className="animate-pulse h-32 rounded-lg bg-[var(--surface-2)]" />,
+});
+
+const AgentExecutionPanel = dynamic(() => import("@/components/ai/AgentExecutionPanel"), {
+  ssr: false,
+  loading: () => <div className="animate-pulse h-32 rounded-lg bg-[var(--surface-2)]" />,
+});
 
 export default function AssistantPage({ params }: { params: Promise<{ wid: string }> }) {
   const { wid } = use(params);
   return (
     <>
       <AiNotConfiguredBanner />
-      <AssistantPanel wid={wid} />
+      <DecisionLoopPanel wid={wid} />
+      <AgentExecutionPanel wid={wid} />
     </>
   );
 }

@@ -271,6 +271,14 @@ export const API_MESSAGES = {
     zh: "AI 本次输出的内容无法解析，请重试一次；若持续出现请联系管理员",
     en: "The AI response could not be parsed this time. Please try again; contact an admin if it keeps happening.",
   },
+  delegationConflict: {
+    zh: "该委托编号已被其他执行占用，请重新发起委托",
+    en: "This delegation ID is already used by another execution. Start a new delegation.",
+  },
+  executionSourceError: {
+    zh: "所选材料不可用、无权访问，或决策文档未正确引用来源，请检查后重试",
+    en: "The selected material is unavailable or not accessible, or the decision document did not cite its sources correctly. Check and retry.",
+  },
 
   /* ── AI 交付运行时（nexusloom sidecar；2026-11-22 接线）── */
   aiDeliveryUnavailable: {

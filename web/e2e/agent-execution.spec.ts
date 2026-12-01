@@ -1,0 +1,79 @@
+import { expect, test } from "@playwright/test";
+import { registerAndLogin, uniqueEmail } from "./helpers";
+
+const REAL_AI = process.env.E2E_REAL_AI === "1";
+
+test("决策执行：纯空白委托不能开始", async ({ page }) => {
+  const wid = await registerAndLogin(page, uniqueEmail("e2e-agent-blank"), "E2E执行边界");
+  await page.goto(`/w/${wid}/assistant`);
+  await expect(page.getByRole("heading", { name: "决策执行", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByRole("button", { name: "开始执行", exact: true })).toBeDisabled();
+  await page.getByLabel("委托指令").fill("   ");
+  await expect(page.getByRole("button", { name: "开始执行", exact: true })).toBeDisabled();
+});
+
+test.describe("真实决策执行", () => {
+  test.skip(!REAL_AI, "需要 E2E_REAL_AI=1 和已配置的 Provider");
+
+  test("选择真实会议纪要后完成文档、任务、通知并支持撤销", async ({ page }, testInfo) => {
+    test.setTimeout(300_000);
+    const wid = await registerAndLogin(page, uniqueEmail("e2e-agent-run"), "E2E决策执行");
+    const minutesTitle = `支付系统复盘会议纪要 ${Date.now()}`;
+    const created = await page.request.post(`/api/v1/workspaces/${wid}/meeting-minutes`, {
+      data: {
+        title: minutesTitle,
+        content:
+          "支付网关在 11 月两次出现限流阈值配置错误，导致重试风暴。会议决定先回滚阈值，再由负责人验证 24 小时。",
+        actionItems: [{ title: "回滚限流阈值并验证 24 小时", done: false }],
+      },
+    });
+    expect(created.ok()).toBeTruthy();
+
+    await page.goto(`/w/${wid}/assistant`);
+    await page.getByRole("checkbox", { name: `会议纪要: ${minutesTitle}`, exact: true }).check();
+    await page
+      .getByLabel("委托指令")
+      .fill(
+        "根据所选会议纪要形成《支付系统复盘决策》，创建一个后续任务并指派给当前用户，同时通知该用户。内容保持简短，并引用来源编号。",
+      );
+    await page.getByRole("button", { name: "开始执行", exact: true }).click();
+
+    const execution = page.locator("article").first();
+    await expect(execution).toContainText("已完成", { timeout: 240_000 });
+    await expect(execution.getByRole("link", { name: "决策文档", exact: true })).toBeVisible();
+    await expect(execution.getByRole("link", { name: "后续任务", exact: true })).toBeVisible();
+    await expect(execution.getByText("已通知成员", { exact: true })).toBeVisible();
+    await expect(
+      execution.getByRole("link", { name: `[S1] ${minutesTitle}`, exact: true }),
+    ).toBeVisible();
+    await page.screenshot({
+      path: testInfo.outputPath("agent-execution-sources-done.png"),
+      fullPage: true,
+    });
+
+    await execution.getByRole("link", { name: "决策文档", exact: true }).click();
+    await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}/i, { timeout: 15_000 });
+    await expect(page.getByRole("textbox", { name: "文档标题" })).toHaveValue(/支付系统复盘决策/, {
+      timeout: 15_000,
+    });
+    await expect(page.locator("body")).toContainText("材料依据（系统生成）");
+
+    await page.goto(`/w/${wid}/assistant`);
+    const rollback = page.getByRole("button", { name: "撤销本次执行", exact: true });
+    page.once("dialog", (dialog) => dialog.accept());
+    await rollback.click();
+    await expect(page.locator("article").first()).toContainText("已撤销", { timeout: 20_000 });
+    await expect(
+      page.locator("article").first().getByRole("link", { name: "决策文档", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.locator("article").first().getByRole("link", { name: "后续任务", exact: true }),
+    ).toHaveCount(0);
+    await page.screenshot({
+      path: testInfo.outputPath("agent-execution-rollback.png"),
+      fullPage: true,
+    });
+  });
+});

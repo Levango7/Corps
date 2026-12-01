@@ -9,7 +9,7 @@ info:
     row for that workspace, then runs all tenant queries inside a transaction with
     app.workspace_id / app.user_id set (RLS binds at engine level in hardened
     deployments — see db/schema.sql).
-    Coverage: this contract declares 300 paths (updated 2026-11-24). The service also
+    Coverage: this contract declares 305 paths (updated 2026-11-30). The service also
     exposes additional routes that are not yet documented here; the authoritative
     gap list and its drift guard live in scripts/check_api_contract.py and
     scripts/api-contract-baseline.txt. New routes must be added here, or explicitly
@@ -10337,6 +10337,227 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
         '503':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution:
+    get:
+      tags: [ai]
+      summary: List decision execution delegations
+      description: >-
+        Returns execution records newest first. owner/admin see the whole
+        workspace for audit; every other role sees only executions they created.
+        Execution records contain decision document bodies and are not a
+        workspace-wide feed.
+      operationId: listAgentExecutions
+      parameters:
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Execution list envelope
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      tags: [ai]
+      summary: Create and autonomously execute a decision delegation
+      description: >-
+        Body { wid, delegationId, input, sources? }. Each source is a server-read
+        reference to meeting minutes or a document, never client-supplied text.
+        The model only creates a restricted plan (decision document, assigned task
+        and internal notification). Source visibility is checked before any model
+        call, metadata/hashes are retained for audit, and the deterministic worker
+        executes inside RLS with strict member validation, token budgets,
+        idempotency and atomic rollback on failure.
+      operationId: createAgentExecution
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid, delegationId, input]
+              properties:
+                wid: { type: string, format: uuid }
+                delegationId: { type: string, pattern: '^[A-Za-z0-9_-]{1,128}$' }
+                input: { type: string, minLength: 1, maxLength: 2000 }
+                sources:
+                  type: array
+                  maxItems: 3
+                  description: Ordered material references; the server assigns [S1]…[Sn].
+                  items:
+                    type: object
+                    required: [type, id]
+                    properties:
+                      type:
+                        type: string
+                        enum: [meeting_minutes, document]
+                      id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Existing or newly created execution record
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Envelope'
+                  - type: object
+                    properties:
+                      data: { type: object, additionalProperties: true }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: delegationId already belongs to another actor's execution
+        '422':
+          description: A selected source is unreadable, or the plan does not satisfy the execution contract or recipient membership
+        '429':
+          description: Model token budget exceeded
+        '500':
+          $ref: '#/components/responses/InternalError'
+        '502':
+          description: Model output could not be parsed into a valid execution plan
+  /api/v1/ai/execution/{id}:
+    get:
+      tags: [ai]
+      summary: Get a decision execution record with evidence
+      operationId: getAgentExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Execution detail including plan, result artifact ids, tokens and status
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Execution not found, not in this workspace, or not visible to this non-admin actor
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/{id}/rollback:
+    post:
+      tags: [ai]
+      summary: Roll back pristine artifacts created by a decision execution
+      description: >-
+        Deletes only artifacts created by this execution and still unchanged.
+        Any edited document or progressed/changed task causes a 409 and no partial
+        deletion. Notifications are deleted only in the same atomic rollback.
+        Only the delegating actor or an owner/admin may roll back an execution.
+      operationId: rollbackAgentExecution
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/WidQuery'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid]
+              properties:
+                wid: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Execution marked rolled_back with evidence retained
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Execution not found
+        '409':
+          description: Execution is not reversible or an artifact changed
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/schedule:
+    get:
+      tags: [ai]
+      summary: Get the workspace weekly operations decision schedule
+      operationId: getAgentDecisionLoop
+      parameters:
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Schedule or null
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      tags: [ai]
+      summary: Enable, pause or reschedule the weekly operations decision loop
+      description: >-
+        Body { wid, enabled, nextRunAt? }. Configuring the loop requires document
+        and task create permissions. nextRunAt is an absolute ISO timestamp and
+        must be in the future; when omitted the server picks the next Monday
+        01:00 UTC.
+      operationId: upsertAgentDecisionLoop
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid, enabled]
+              properties:
+                wid: { type: string, format: uuid }
+                enabled: { type: boolean }
+                nextRunAt: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Updated schedule
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/schedule/run:
+    post:
+      tags: [ai]
+      summary: Generate this week's operations decision now
+      description: >-
+        Body { wid }. Creates one execution for the current ISO week; repeated
+        calls in the same week return the existing execution. The deterministic
+        worker executes the plan after the API returns.
+      operationId: runAgentDecisionLoopNow
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid]
+              properties:
+                wid: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Existing or newly created execution
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          description: This week's decision was created by another member
+        '429':
+          description: AI quota or token budget exceeded
+        '502':
+          description: Weekly decision plan could not be generated
+        '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/orchestrate:
     patch:

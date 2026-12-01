@@ -87,6 +87,8 @@ describe("docker-compose cron 调度服务（阶段3：compose 编排内置调�
     const cron = serviceBlock("cron");
     expect(cron).toMatch(/entrypoint:\s*\[?"?\/app\/entrypoint-cron\.sh/);
     expect(cron).toMatch(/restart:\s*unless-stopped/);
+    // 入口同时只读挂载源码版，防止镜像旧副本与当前调度配置漂移。
+    expect(cron).toContain("./web/docker/entrypoint-cron.sh:/app/entrypoint-cron.sh:ro");
   });
 
   it("cron 依赖 app 健康后启动（避免 app 未就绪期空调用）", () => {
@@ -98,10 +100,11 @@ describe("docker-compose cron 调度服务（阶段3：compose 编排内置调�
     expect(depBlock).toMatch(/condition:\s*service_healthy/);
   });
 
-  it("cron 透传 CRON_SECRET 与 CRON_TZ", () => {
+  it("cron 透传 CRON_SECRET、CRON_TZ 与可覆盖 APP_HOST", () => {
     const cron = serviceBlock("cron");
     expect(cron).toMatch(/CRON_SECRET:\s*\$\{CRON_SECRET:-\}/);
     expect(cron).toMatch(/CRON_TZ:\s*\$\{CRON_TZ:-UTC\}/);
+    expect(cron).toMatch(/APP_HOST:\s*\$\{APP_HOST:-app:3000\}/);
   });
 
   it(".env.example 含 CRON_TZ 条目（时区可配置）", () => {
@@ -113,6 +116,27 @@ describe("docker-compose cron 调度服务（阶段3：compose 编排内置调�
     expect(cronSh).toMatch(/\/api\/cron\/due-reminders/);
     expect(cronSh).toMatch(/\/api\/cron\/weekly-digest/);
     expect(cronSh).toMatch(/\/api\/cron\/cleanup-uploads/);
+  });
+
+  it("root 只负责调度，按用户名加载 nextjs 任务，避免 crond 静默不执行", () => {
+    const cron = serviceBlock("cron");
+    const cronSh = readFileSync(resolve(REPO_ROOT, "web/docker/entrypoint-cron.sh"), "utf8");
+    expect(cron).toContain("user: root");
+    expect(cronSh).toContain('CRON_USER="${CRON_USER:-nextjs}"');
+    expect(cronSh).toContain('CRONTAB_FILE="${CRON_SPOOL_DIR}/${CRON_USER}"');
+    expect(cronSh).toContain('exec crond -f -d 2 -c "${CRON_SPOOL_DIR}"');
+  });
+
+  it("crontab 不展开 Bearer 密钥，cron 健康检查指向 crond 而非 app 端口", () => {
+    const cron = serviceBlock("cron");
+    const cronSh = readFileSync(resolve(REPO_ROOT, "web/docker/entrypoint-cron.sh"), "utf8");
+    expect(cronSh).toContain("export CRON_SECRET");
+    expect(cronSh).toContain("Bearer \\${CRON_SECRET}");
+    // nextjs 不能重开 root 创建的 fd；tail 直接继承 cron 已打开的 stdout。
+    expect(cronSh).not.toContain("/proc/1/fd/1");
+    expect(cronSh).not.toContain(">> /dev/stdout");
+    expect(cronSh).toContain("2>&1 | tail -1");
+    expect(cron).toContain("ps -o comm | grep -q '^crond$'");
   });
 });
 

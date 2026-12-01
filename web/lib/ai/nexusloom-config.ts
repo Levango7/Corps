@@ -29,7 +29,7 @@ export interface NexusloomConfigResult {
 }
 
 const VALID_MODES = new Set<NexusloomDeploymentMode>(["local", "private", "public"]);
-const COMPOSE_SERVICE_HOST = "nexusloom-admin";
+const COMPOSE_SERVICE_HOSTS = new Set(["nexusloom-admin", "nexusloom"]);
 const MIN_SECRET_LENGTH = 32;
 
 function isPlaceholderSecret(value: string): boolean {
@@ -69,7 +69,7 @@ function hostnameClass(hostname: string): NexusloomUrlClass {
   ) {
     return "local";
   }
-  if (host === COMPOSE_SERVICE_HOST) return "private";
+  if (COMPOSE_SERVICE_HOSTS.has(host)) return "private";
   if (/^10\./.test(host) || /^192\.168\./.test(host)) return "private";
   if (/^172\.(1[6-9]|2\d|3[01])\./.test(host)) return "private";
   if (

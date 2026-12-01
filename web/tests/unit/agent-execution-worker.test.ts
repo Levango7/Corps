@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+  claim: vi.fn(),
+  complete: vi.fn(),
+  fail: vi.fn(),
+  execute: vi.fn(),
+}));
+
+vi.mock("@/lib/ai/execution/store", () => ({
+  claimNextAgentExecution: mocks.claim,
+  completeAgentExecution: mocks.complete,
+  failAgentExecution: mocks.fail,
+  AGENT_EXECUTION_MAX_ATTEMPTS: 5,
+}));
+vi.mock("@/lib/ai/executor", () => ({ executeAiActionsStrict: mocks.execute }));
+
+import { processAgentExecutionBatch } from "@/lib/ai/execution/worker";
+
+const row = {
+  id: "execution-1",
+  workspaceId: "wid-1",
+  actorId: "user-1",
+  status: "processing",
+  attempts: 0,
+  leaseUntil: new Date("2026-01-01T00:00:00Z"),
+  plan: { actions: [{ type: "createTask", title: "跟进" }] },
+};
+
+describe("decision execution worker", () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    mocks.claim.mockResolvedValue(null);
+    mocks.complete.mockResolvedValue(1);
+    mocks.fail.mockResolvedValue(1);
+    mocks.execute.mockResolvedValue([{ success: true, result: { id: "task-1" } }]);
+  });
+
+  it("原子执行成功后保存真实结果并终态完成", async () => {
+    mocks.claim.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+    const stats = await processAgentExecutionBatch(5);
+    expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions);
+    expect(mocks.complete).toHaveBeenCalledWith(
+      "execution-1",
+      row.leaseUntil,
+      expect.objectContaining({ actions: expect.any(Array) }),
+    );
+    expect(stats).toEqual({ claimed: 1, completed: 1, failed: 0, deadLetter: 0 });
+  });
+
+  it("执行器抛错进入退避，第 5 次连续失败进入 dead letter", async () => {
+    mocks.claim.mockResolvedValueOnce({ ...row, attempts: 4 }).mockResolvedValueOnce(null);
+    mocks.execute.mockRejectedValue(new Error("database unavailable"));
+    const stats = await processAgentExecutionBatch(1);
+    expect(mocks.fail).toHaveBeenCalledWith(
+      expect.objectContaining({ attempts: 4 }),
+      expect.any(Error),
+    );
+    expect(stats).toEqual({ claimed: 1, completed: 0, failed: 1, deadLetter: 1 });
+    expect(mocks.complete).not.toHaveBeenCalled();
+  });
+});

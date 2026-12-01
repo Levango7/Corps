@@ -13,6 +13,7 @@
 #
 app/api/[...path]/route.ts
 app/api/auth/[...all]/route.ts
+app/api/cron/agent-execution/route.ts
 app/api/cron/ai-push-runner/route.ts
 app/api/cron/ai-push-web/route.ts
 app/api/cron/calendar-reconcile/route.ts
@@ -302,4 +303,5 @@ app/api/v1/workspaces/[wid]/workflows/[wfid]/route.ts
 app/api/v1/workspaces/[wid]/workflows/route.ts
 app/api/v1/workspaces/route.ts
 components/board-parts.tsx
+lib/ai/execution/store.ts
 lib/i18n-navigation.ts

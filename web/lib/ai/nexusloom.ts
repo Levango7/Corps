@@ -127,6 +127,11 @@ export interface LoomAwaitingApproval {
   pipeline?: string;
 }
 
+export interface LoomPendingApproval extends LoomAwaitingApproval {
+  request_id: string;
+  run_id: string;
+}
+
 export interface LoomTaskDetail extends LoomTaskSummary {
   result: Record<string, unknown>;
   output_path: string | null;
@@ -175,6 +180,21 @@ export async function getLoomTask(id: string): Promise<LoomTaskDetail> {
   assertSafeLoomId(id);
   try {
     return (await loomFetch(`/tasks/${id}`)) as LoomTaskDetail;
+  } catch (e) {
+    if (e instanceof LoomUnavailableError) throw e;
+    throw new LoomUnavailableError(String(e));
+  }
+}
+
+/** 跨重启的持久待审批据。任务投影在重启后可能丢了内存里的 awaiting 标记，
+ * 但 /api/approvals 仍保留 pending；worker 必须据此区分“待放行”与“已放行”。 */
+export async function getLoomPendingApproval(id: string): Promise<LoomPendingApproval | null> {
+  assertSafeLoomId(id);
+  try {
+    const data = (await loomFetch("/api/approvals")) as {
+      approvals?: LoomPendingApproval[];
+    };
+    return (data.approvals ?? []).find((row) => row.run_id === id) ?? null;
   } catch (e) {
     if (e instanceof LoomUnavailableError) throw e;
     throw new LoomUnavailableError(String(e));
