@@ -64,7 +64,7 @@ async function fetchJson(
   return { status: res.status, body };
 }
 
-describe("Corps ↔ Nexusloom 交付全链路（真实 HTTP/DB/worker）", () => {
+describe("Corps 与 Nexusloom 交付全链路（真实 HTTP/DB/worker）", () => {
   beforeAll(async () => {
     const owner = await registerUser({ prefix: "deliverable-it-owner" });
     const other = await registerUser({ prefix: "deliverable-it-other" });

@@ -727,7 +727,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: deliverable-fullchain-logs
-          path: ../.deliverable-it-logs/
+          path: .deliverable-it-logs/
           retention-days: 7
           if-no-files-found: warn
 
