@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   upsertLoop: vi.fn(),
   findMembers: vi.fn(),
   findMember: vi.fn(),
+  loadFollowUp: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -32,6 +33,10 @@ vi.mock("@/lib/ai/execution/plan", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ai/execution/plan")>()),
   assertExecutionMembers: mocks.assertMembers,
   resolveExecutionRecipients: mocks.resolveRecipients,
+}));
+vi.mock("@/lib/ai/execution/follow-up", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/ai/execution/follow-up")>()),
+  loadWeeklyFollowUp: mocks.loadFollowUp,
 }));
 
 import {
@@ -100,6 +105,7 @@ function setupBaseMocks() {
   mocks.deleteExecution.mockResolvedValue({ count: 0 });
   mocks.findMembers.mockResolvedValue([{ userId: "member-1" }]);
   mocks.findMember.mockResolvedValue({ role: "member" });
+  mocks.loadFollowUp.mockResolvedValue("## 上次决策回访（系统生成）\n\n- 回访测试：上周任务 1 个");
 }
 
 describe("weekly decision loop service", () => {
@@ -153,8 +159,10 @@ describe("weekly decision loop service", () => {
 
     const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
 
+    expect(mocks.loadFollowUp).toHaveBeenCalledWith("wid-1", "user-1", "member", now);
     expect(mocks.suggest).toHaveBeenCalledWith("wid-1", "user-1", WEEKLY_DECISION_INPUT, {
       mode: "execution",
+      followUpMarkdown: expect.stringContaining("## 上次决策回访"),
     });
     expect(mocks.createExecution).toHaveBeenCalledTimes(1);
     expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
@@ -184,6 +192,10 @@ describe("weekly decision loop service", () => {
       sources: [],
     });
     expect(update.data.plan.actions).toHaveLength(3);
+    const documentAction = update.data.plan.actions.find(
+      (action: { type: string }) => action.type === "createDocument",
+    );
+    expect(documentAction.markdown).toContain("## 上次决策回访（系统生成）");
     expect(result).toEqual(finalRow);
   });
 
