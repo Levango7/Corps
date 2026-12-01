@@ -190,7 +190,7 @@ PYTHON_BIN="${PYTHON_BIN:-python}"
 if ! command -v "${PYTHON_BIN}" >/dev/null 2>&1; then
   PYTHON_BIN=python3
 fi
-MOCK_LLM_HOST="${MOCK_LLM_HOST:-127.0.0.1}" \
+MOCK_LLM_HOST="${MOCK_LLM_HOST:-0.0.0.0}" \
 MOCK_LLM_PORT="${MOCK_PORT}" \
 "${PYTHON_BIN}" "${ROOT}/scripts/deliverable-mock-llm.py" \
   >"${TMP}/mock-llm.log" 2>&1 &

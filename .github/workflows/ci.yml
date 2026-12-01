@@ -728,6 +728,7 @@ jobs:
           NEXUSLOOM_IMAGE: nexusloom:staging
       - name: Upload full-chain failure logs
         if: failure()
+        working-directory: .
         uses: actions/upload-artifact@v7
         with:
           name: deliverable-fullchain-logs
