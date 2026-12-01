@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   resolveRecipients: vi.fn(),
   findExecution: vi.fn(),
   createExecution: vi.fn(),
+  updateExecution: vi.fn(),
+  deleteExecution: vi.fn(),
   findLoop: vi.fn(),
   findManyLoops: vi.fn(),
   updateManyLoops: vi.fn(),
@@ -45,7 +47,12 @@ import {
 
 const now = new Date("2026-12-01T02:00:00.000Z");
 const tx = {
-  agentExecution: { findUnique: mocks.findExecution, create: mocks.createExecution },
+  agentExecution: {
+    findUnique: mocks.findExecution,
+    create: mocks.createExecution,
+    updateMany: mocks.updateExecution,
+    deleteMany: mocks.deleteExecution,
+  },
   agentDecisionLoop: {
     findUnique: mocks.findLoop,
     findMany: mocks.findManyLoops,
@@ -83,7 +90,14 @@ function setupBaseMocks() {
   mocks.assertMembers.mockResolvedValue(undefined);
   mocks.resolveRecipients.mockImplementation(async (_tx, _wid, actions) => actions);
   mocks.findExecution.mockResolvedValue(null);
-  mocks.createExecution.mockImplementation(async ({ data }) => ({ id: "execution-1", ...data }));
+  mocks.createExecution.mockImplementation(async ({ data }) => ({
+    id: "execution-1",
+    updatedAt: now,
+    ...data,
+  }));
+  mocks.updateExecution.mockResolvedValue({ count: 1 });
+  // 默认 0：cron 每次先清理过期 planning 占位；测试不把它当成本周释放。
+  mocks.deleteExecution.mockResolvedValue({ count: 0 });
   mocks.findMembers.mockResolvedValue([{ userId: "member-1" }]);
   mocks.findMember.mockResolvedValue({ role: "member" });
 }
@@ -133,31 +147,57 @@ describe("weekly decision loop service", () => {
     expect(mocks.upsertLoop).not.toHaveBeenCalled();
   });
 
-  it("生成受限计划、去掉来源并持久化待执行记录", async () => {
+  it("先生成 planning 占位，再写回受限计划与 token", async () => {
+    const finalRow = { id: "execution-1", status: "pending", actorId: "user-1" };
+    mocks.findExecution.mockResolvedValue(finalRow);
+
     const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
 
     expect(mocks.suggest).toHaveBeenCalledWith("wid-1", "user-1", WEEKLY_DECISION_INPUT, {
       mode: "execution",
     });
     expect(mocks.createExecution).toHaveBeenCalledTimes(1);
-    const data = mocks.createExecution.mock.calls[0]![0].data;
-    expect(data.delegationId).toBe("weekly-2026-11-30");
-    expect(data.actorId).toBe("user-1");
-    expect(data.inputTokens).toBe(120);
-    expect(data.outputTokens).toBe(60);
-    expect(data.sources).toEqual([]);
-    expect(data.plan.actions).toHaveLength(3);
-    expect(result.id).toBe("execution-1");
+    expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
+      delegationId: "weekly-2026-11-30",
+      actorId: "user-1",
+      status: "planning",
+      sources: [],
+    });
+    expect(mocks.createExecution.mock.calls[0]![0].data.plan.actions).toEqual([]);
+    const lease = mocks.createExecution.mock.calls[0]![0].data.leaseUntil as Date;
+    expect(lease).toBeInstanceOf(Date);
+    expect(lease.getTime()).toBeGreaterThan(now.getTime());
+    expect(mocks.updateExecution).toHaveBeenCalledTimes(1);
+    const update = mocks.updateExecution.mock.calls[0]![0];
+    expect(update.where).toMatchObject({
+      id: "execution-1",
+      workspaceId: "wid-1",
+      status: "planning",
+      actorId: "user-1",
+      leaseUntil: { gte: lease, lt: new Date(lease.getTime() + 1) },
+    });
+    expect(update.data).toMatchObject({
+      inputTokens: 120,
+      outputTokens: 60,
+      status: "pending",
+      leaseUntil: null,
+      sources: [],
+    });
+    expect(update.data.plan.actions).toHaveLength(3);
+    expect(result).toEqual(finalRow);
   });
 
   it("同一周同一发起人重放直接返回原记录，不再调用模型", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
     mocks.findExecution.mockResolvedValue({
       id: "execution-existing",
       actorId: "user-1",
+      status: "done",
     });
     const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
     expect(result.id).toBe("execution-existing");
     expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).not.toHaveBeenCalled();
   });
 
   it("计划创建者被降级后不能再生成执行", async () => {
@@ -169,27 +209,141 @@ describe("weekly decision loop service", () => {
     expect(mocks.suggest).not.toHaveBeenCalled();
   });
 
+  it("同周已有生成中的占位时返回 409，不再调用模型", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findExecution.mockResolvedValue({
+      id: "execution-planning",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: new Date(now.getTime() + 10 * 60 * 1000),
+    });
+
+    await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toMatchObject({
+      name: "DecisionLoopBusyError",
+      status: 409,
+    });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).not.toHaveBeenCalled();
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+  });
+
+  it("上一版无租约但刚创建的占位不会被当成过期", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findExecution.mockResolvedValue({
+      id: "execution-planning",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: null,
+      updatedAt: new Date(now.getTime() - 1000),
+    });
+
+    await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toMatchObject({
+      name: "DecisionLoopBusyError",
+      status: 409,
+    });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).not.toHaveBeenCalled();
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+  });
+
+  it("owner/admin 可接管 stale planning 占位（含所有权转移）", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findMember.mockResolvedValue({ role: "admin" });
+    const stale = {
+      id: "execution-1",
+      actorId: "user-2",
+      status: "planning",
+      leaseUntil: new Date(now.getTime() - 31 * 60 * 1000),
+    };
+    const claimed = {
+      ...stale,
+      actorId: "user-1",
+      leaseUntil: new Date(now.getTime() + 30 * 60 * 1000),
+    };
+    const final = { id: "execution-1", status: "pending" };
+    mocks.findExecution
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(claimed)
+      .mockResolvedValueOnce(final);
+    mocks.updateExecution.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 1 });
+
+    const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
+
+    expect(result).toEqual(final);
+    expect(mocks.suggest).toHaveBeenCalledTimes(1);
+    expect(mocks.updateExecution).toHaveBeenCalledTimes(2);
+    expect(mocks.updateExecution.mock.calls[0]![0].where).toMatchObject({
+      id: "execution-1",
+      workspaceId: "wid-1",
+      status: "planning",
+      actorId: "user-2",
+      OR: [
+        { leaseUntil: { lte: now } },
+        {
+          leaseUntil: null,
+          updatedAt: { lt: new Date(now.getTime() - 30 * 60 * 1000) },
+        },
+      ],
+    });
+    expect(mocks.updateExecution.mock.calls[0]![0].data).toMatchObject({
+      actorId: "user-1",
+      leaseUntil: claimed.leaseUntil,
+    });
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+  });
+
+  it("普通成员不能接管他人的 stale planning 占位", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findExecution.mockResolvedValue({
+      id: "execution-1",
+      actorId: "user-2",
+      status: "planning",
+      leaseUntil: new Date(now.getTime() - 31 * 60 * 1000),
+    });
+
+    await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toMatchObject({
+      name: "DecisionLoopOwnedByOtherError",
+      status: 409,
+    });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).not.toHaveBeenCalled();
+  });
+
   it("同一周其他成员不能读取/覆盖已有决策", async () => {
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
     mocks.findExecution.mockResolvedValue({
       id: "execution-existing",
       actorId: "user-2",
+      status: "done",
     });
     await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toMatchObject({
-      name: "DecisionLoopError",
+      name: "DecisionLoopOwnedByOtherError",
       status: 409,
     });
     expect(mocks.suggest).not.toHaveBeenCalled();
   });
 
-  it("模型无有效计划时留下 dead_letter 并抛出错误", async () => {
+  it("模型无有效计划时释放占位并留下 dead_letter", async () => {
     mocks.suggest.mockResolvedValue({ plan: null });
+    mocks.deleteExecution.mockResolvedValue({ count: 1 });
     await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toBeInstanceOf(
       DecisionLoopError,
     );
-    expect(mocks.createExecution).toHaveBeenCalledTimes(1);
+    expect(mocks.createExecution).toHaveBeenCalledTimes(2);
     expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
+      status: "planning",
+      delegationId: "weekly-2026-11-30",
+    });
+    expect(mocks.createExecution.mock.calls[1]![0].data).toMatchObject({
       status: "dead_letter",
       delegationId: expect.stringMatching(/^weekly-2026-11-30-failed-\d+$/),
+    });
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteExecution.mock.calls[0]![0].where).toMatchObject({
+      id: "execution-1",
+      workspaceId: "wid-1",
+      status: "planning",
+      actorId: "user-1",
     });
   });
 
@@ -205,9 +359,22 @@ describe("weekly decision loop service", () => {
     ]);
     mocks.updateManyLoops.mockResolvedValue({ count: 1 });
     mocks.updateLoop.mockResolvedValue({});
+    mocks.findExecution.mockResolvedValue({ id: "execution-1", status: "pending" });
 
     const stats = await runDueDecisionLoops(now);
     expect(stats).toEqual({ due: 1, generated: 1, failed: 0 });
+    expect(mocks.deleteExecution).toHaveBeenCalledWith({
+      where: {
+        status: "planning",
+        OR: [
+          { leaseUntil: { lte: now } },
+          {
+            leaseUntil: null,
+            updatedAt: { lt: new Date(now.getTime() - 30 * 60 * 1000) },
+          },
+        ],
+      },
+    });
     expect(mocks.updateManyLoops).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: "loop-1", nextRunAt: { lte: now } }),
@@ -216,7 +383,7 @@ describe("weekly decision loop service", () => {
     const nextRunAt = mocks.updateManyLoops.mock.calls[0]![0].data.nextRunAt as Date;
     expect(nextRunAt.getTime()).toBeGreaterThan(now.getTime());
     expect(mocks.updateLoop).toHaveBeenCalledWith({
-      where: { id: "loop-1" },
+      where: { id: "loop-1", workspaceId: "wid-1" },
       data: { lastExecutionId: "execution-1", lastError: null },
     });
   });
@@ -233,20 +400,111 @@ describe("weekly decision loop service", () => {
     mocks.updateManyLoops.mockResolvedValue({ count: 1 });
     mocks.updateLoop.mockResolvedValue({});
     mocks.suggest.mockResolvedValue({ plan: null });
+    // 第一次 deleteMany 是 cron 清理过期 planning（0 条），第二次是失败释放（1 条）。
+    mocks.deleteExecution.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
 
     const stats = await runDueDecisionLoops(now);
     expect(stats).toEqual({ due: 1, generated: 0, failed: 1 });
     expect(mocks.createExecution.mock.calls[0]![0].data).toMatchObject({
+      status: "planning",
+      delegationId: "weekly-2026-11-30",
+    });
+    expect(mocks.createExecution.mock.calls[1]![0].data).toMatchObject({
       status: "dead_letter",
       delegationId: expect.stringMatching(/^weekly-2026-11-30-failed-\d+$/),
     });
     expect(mocks.updateLoop).toHaveBeenCalledWith({
-      where: { id: "loop-1" },
+      where: { id: "loop-1", workspaceId: "wid-1" },
       data: { lastError: expect.stringContaining("plan") },
     });
     expect(mocks.updateManyLoops.mock.calls[0]![0].data.nextRunAt.getTime()).toBeGreaterThan(
       now.getTime(),
     );
+  });
+
+  it("cron 遇到同周生成占位时不计失败、不写 dead_letter", async () => {
+    mocks.findManyLoops.mockResolvedValue([
+      {
+        id: "loop-1",
+        workspaceId: "wid-1",
+        createdBy: "user-1",
+        nextRunAt: new Date("2026-11-24T01:00:00.000Z"),
+      },
+    ]);
+    mocks.updateManyLoops.mockResolvedValue({ count: 1 });
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findExecution.mockResolvedValue({
+      id: "execution-planning",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: new Date(now.getTime() + 10 * 60 * 1000),
+    });
+
+    const stats = await runDueDecisionLoops(now);
+    expect(stats).toEqual({ due: 1, generated: 0, failed: 0 });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.createExecution).toHaveBeenCalledTimes(1);
+    expect(mocks.updateLoop).not.toHaveBeenCalled();
+  });
+
+  it("cron 遇到其他成员的同周记录只跳过，不计失败", async () => {
+    mocks.findManyLoops.mockResolvedValue([
+      {
+        id: "loop-1",
+        workspaceId: "wid-1",
+        createdBy: "user-1",
+        nextRunAt: new Date("2026-11-24T01:00:00.000Z"),
+      },
+    ]);
+    mocks.updateManyLoops.mockResolvedValue({ count: 1 });
+    mocks.createExecution.mockRejectedValue({ code: "P2002" });
+    mocks.findExecution.mockResolvedValue({
+      id: "execution-planning",
+      actorId: "user-2",
+      status: "planning",
+      leaseUntil: new Date(now.getTime() + 10 * 60 * 1000),
+    });
+
+    const stats = await runDueDecisionLoops(now);
+    expect(stats).toEqual({ due: 1, generated: 0, failed: 0 });
+    expect(mocks.suggest).not.toHaveBeenCalled();
+    expect(mocks.updateLoop).not.toHaveBeenCalled();
+  });
+
+  it("占位被接管后的迟到失败不再写 dead_letter", async () => {
+    mocks.suggest.mockRejectedValue(new Error("late model failure"));
+    mocks.deleteExecution.mockResolvedValue({ count: 0 });
+
+    await expect(createWeeklyDecisionExecution("wid-1", "user-1", now)).rejects.toThrow(
+      "late model failure",
+    );
+
+    expect(mocks.createExecution).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+    expect(
+      mocks.createExecution.mock.calls.some(
+        (call) => (call[0] as { data?: { status?: string } }).data?.status === "dead_letter",
+      ),
+    ).toBe(false);
+  });
+
+  it("清理过期占位失败不阻塞本次 cron 调度", async () => {
+    mocks.findManyLoops.mockResolvedValue([
+      {
+        id: "loop-1",
+        workspaceId: "wid-1",
+        createdBy: "user-1",
+        nextRunAt: new Date("2026-11-24T01:00:00.000Z"),
+      },
+    ]);
+    mocks.updateManyLoops.mockResolvedValue({ count: 1 });
+    mocks.updateLoop.mockResolvedValue({});
+    mocks.findExecution.mockResolvedValue({ id: "execution-1", status: "pending" });
+    mocks.deleteExecution.mockRejectedValue(new Error("sweep db unavailable"));
+
+    const stats = await runDueDecisionLoops(now);
+    expect(stats).toEqual({ due: 1, generated: 1, failed: 0 });
+    expect(mocks.suggest).toHaveBeenCalledTimes(1);
   });
 
   it("认领失败或计划解析失败都不会生成第二次执行", async () => {

@@ -2,7 +2,7 @@
 -- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261130030000_add_agent_decision_loop（107 表，含周运营决策计划与 RLS 策略）
+-- 对应迁移: 20261201073000_allow_planning_status（107 表，agent_executions 允许 planning 占位）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -38138,7 +38138,7 @@ CREATE TABLE public.agent_executions (
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL,
     updated_at timestamp with time zone NOT NULL,
     finished_at timestamp with time zone,
-    CONSTRAINT agent_executions_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'processing'::character varying, 'done'::character varying, 'dead_letter'::character varying, 'rolled_back'::character varying])::text[])))
+    CONSTRAINT agent_executions_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'planning'::character varying, 'processing'::character varying, 'done'::character varying, 'dead_letter'::character varying, 'rolled_back'::character varying])::text[])))
 );
 
 ALTER TABLE ONLY public.agent_executions FORCE ROW LEVEL SECURITY;

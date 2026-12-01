@@ -38,6 +38,8 @@ async function getAgentExecution(
       where: {
         id,
         workspaceId: wid,
+        // 内部 planning 占位不通过任何读取面向用户暴露。
+        status: { not: "planning" },
         ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
       },
     }),
