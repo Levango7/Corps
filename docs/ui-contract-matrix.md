@@ -107,7 +107,7 @@ E2E_REAL_AI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 \
 - 并发保护（2026-12-01）：模型调用前先写 `planning` 占位占用唯一周键；并发手动+cron
   只有一条进入模型，另一条 409 且不记失败；显式 30 分钟 `leaseUntil`，过期后只允许
   原执行者或 owner/admin 接管；cron 清理跨周过期占位；列表与详情隐藏内部 `planning`。
-  通用 `/api/v1/ai/execution` 的客户端委托不在本保护范围。
+  通用 `/api/v1/ai/execution` 的客户端委托复用同一占位模式（见 7.2）。
 - 数据库约束同步：迁移 `20261201073000_allow_planning_status` 扩展
   `agent_executions_status_check` 允许 `planning`；新增真实 PostgreSQL 集成用例验证
   插入与推进，避免「代码改了、迁移没改」的 mock 假绿。
@@ -132,6 +132,28 @@ E2E_REAL_AI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 \
   只给第一份追加系统段；标题清洗覆盖 Unicode 分隔/双向控制符与 HTML 实体；普通成员看到
   中性的“无可用记录”而非确认他人执行存在；摘要统计与展示集合一致。
 - 未闭合：只回看上一周；回访是本周生成时快照，不是实时状态；没有独立可勾选回访任务。
+
+### 7.2 通用委托并发占位（2026-12-02）
+
+- `/api/v1/ai/execution` 的客户端委托改用通用 helper：模型调用前写 `planning` 占位占用
+  `(workspaceId, delegationId)` 唯一键，只有占位持有者进入模型；成功原子推进到 `pending`，
+  失败/超预算/校验失败删除自己仍持有的占位。并发重放返回 409 且不记失败；同 actor 的
+  已完成记录仍按幂等重放直接返回。周循环保留独立实现（owner/admin 接管与周键语义不同），
+  两者共享状态约束与租约参数。
+- 复用 A2 的 `20261201073000_allow_planning_status` 迁移与 30 分钟租约语义，本批不新增
+  数据库迁移；执行列表继续隐藏 `planning` 占位。接管时同步刷新 `input`/`sources`，避免
+  落库委托与本次模型输入不一致。
+- 本批 helper 单测 12/12（占位创建、幂等复用、跨 actor 拒绝、fresh 409、同 actor stale
+  接管、其他成员过期占位拒绝、接管竞争失败、NULL 租约兼容、finalize 条件推进、占位丢失
+  不覆盖、release 只删自己；并断言 takeover/finalize/release 的完整 where/data 条件），
+  通用路由测试 15/15（含幂等重放、跨成员、在途 409、stale 接管、模型失败/无计划/超预算/
+  计划校验失败的释放；已存在的 fresh 占位不会被当作成功结果重放）。
+- 安全审查：跨成员重放不泄露记录内容；租约接管限定同 actor；release/finalize 均带
+  `status`、`actorId`、`workspaceId` 与精确租约条件，不会覆盖他人或迟到写入。
+- 未闭合：租约无心跳，模型调用或进程暂停超过 30 分钟仍可能二次调用；过期占位依赖周循环
+  cron 的全表清扫兜底；`delegationId` 由客户端生成且只约束格式，可预测键可被先占用形成
+  30 分钟阻塞；通用接口不提供周键语义。任一有创建权限的成员可立即运行工作区周计划并
+  占用本周键，属当前工作区共享调度权。
 
 ## 8. 尚未闭合的边界
 

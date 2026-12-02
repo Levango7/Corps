@@ -12,7 +12,7 @@ import { withUsageTracking } from "@/lib/ai/usage-middleware";
 import { suggestOrchestrationWithUsage } from "@/lib/ai/orchestrator";
 import { requirePermission } from "@/lib/permissions";
 import { checkRateLimit } from "@/lib/rate-limit";
-import { getWorkspaceContextV2, runWithWorkspace, runWithAuthOpTx } from "@/lib/auth";
+import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { apiMsg } from "@/lib/api-messages";
 import { withRed } from "@/lib/red-metrics";
@@ -34,6 +34,15 @@ import {
   EXECUTION_SOURCE_TYPES,
   loadExecutionSources,
 } from "@/lib/ai/execution/sources";
+import {
+  acquireExecutionClaim,
+  EXECUTION_CLAIM_STATUS,
+  ExecutionClaimBusyError,
+  ExecutionClaimOwnedByOtherError,
+  finalizeExecutionClaim,
+  releaseExecutionClaim,
+  type ExecutionClaim,
+} from "@/lib/ai/execution/claim";
 
 const executionSourceSchema = z.object({
   type: z.enum(EXECUTION_SOURCE_TYPES),
@@ -83,12 +92,15 @@ async function postAgentExecution(req: NextRequest) {
   }
 
   // 查重必须先于模型调用：重试不增加费用，也不产生第二份执行记录。
-  const existing = await runWithWorkspace(body.wid, async (tx) =>
-    tx.agentExecution.findUnique({
-      where: {
-        workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
-      },
-    }),
+  const existing = await runWithWorkspace(
+    body.wid,
+    async (tx) =>
+      tx.agentExecution.findUnique({
+        where: {
+          workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
+        },
+      }),
+    ctx.payload.sub,
   );
   if (existing) {
     // delegationId 是客户端生成的，但幂等记录可能含决策文档正文与材料元数据。
@@ -99,7 +111,11 @@ async function postAgentExecution(req: NextRequest) {
         { status: 409 },
       );
     }
-    return NextResponse.json({ code: 200, data: existing, message: apiMsg(req, "ok") });
+    // planning 是模型调用前的内部占位，不能当作成功结果重放；交给占位判定，
+    // 新占位返回 409，租约过期的占位由同一发起人接管。
+    if (existing.status !== EXECUTION_CLAIM_STATUS) {
+      return NextResponse.json({ code: 200, data: existing, message: apiMsg(req, "ok") });
+    }
   }
   if (!isAiConfigured()) return aiNotConfiguredResponse(req);
 
@@ -109,6 +125,7 @@ async function postAgentExecution(req: NextRequest) {
   });
   if (limited) return limited;
 
+  let claim: ExecutionClaim | null = null;
   try {
     // 材料在模型调用前读取；越权、跨工作区或已删除材料直接 422，不产生模型费用。
     const sourceBundle = await loadExecutionSources(
@@ -117,6 +134,24 @@ async function postAgentExecution(req: NextRequest) {
       ctx.member.role,
       body.sources,
     );
+
+    // 模型调用前先占住唯一键；并发重放只有一条能进入模型。
+    const acquired = await acquireExecutionClaim({
+      wid: body.wid,
+      userId: ctx.payload.sub,
+      delegationId: body.delegationId,
+      input: body.input,
+      sources: sourceBundle.refs as unknown as Prisma.InputJsonValue,
+      now: new Date(),
+    });
+    if (acquired.kind === "existing") {
+      return NextResponse.json({
+        code: 200,
+        data: acquired.row,
+        message: apiMsg(req, "ok"),
+      });
+    }
+    claim = acquired.claim;
 
     const tracked = await withUsageTracking(
       {
@@ -139,6 +174,8 @@ async function postAgentExecution(req: NextRequest) {
       },
     );
     if (!tracked.plan) {
+      await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
+      claim = null;
       return NextResponse.json(
         { code: 502, message: apiMsg(req, "aiOutputFormatError"), data: null },
         { status: 502 },
@@ -147,6 +184,8 @@ async function postAgentExecution(req: NextRequest) {
     const inputTokens = tracked.usage?.inputTokens ?? 0;
     const outputTokens = tracked.usage?.outputTokens ?? 0;
     if (inputTokens > EXECUTION_MAX_INPUT_TOKENS || outputTokens > EXECUTION_MAX_OUTPUT_TOKENS) {
+      await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
+      claim = null;
       return NextResponse.json(
         { code: 429, message: apiMsg(req, "aiQuotaExceeded"), data: null },
         { status: 429 },
@@ -179,30 +218,46 @@ async function postAgentExecution(req: NextRequest) {
           }
         : action,
     );
-    const created = await runWithWorkspace(body.wid, async (tx) => {
-      const resolvedActions = await resolveExecutionRecipients(tx, body.wid, actions);
-      await assertExecutionMembers(tx, body.wid, resolvedActions);
-      return runWithAuthOpTx(tx, "cron", async (tx2) =>
-        tx2.agentExecution.create({
-          data: {
-            workspaceId: body.wid,
-            delegationId: body.delegationId,
-            actorId: ctx.payload.sub,
-            input: body.input,
-            plan: {
-              summary: tracked.plan!.summary,
-              reasoning: tracked.plan!.reasoning,
-              actions: resolvedActions,
-            } as unknown as Prisma.InputJsonValue,
-            sources: sourceBundle.refs as unknown as Prisma.InputJsonValue,
-            inputTokens,
-            outputTokens,
-          },
-        }),
-      );
+    const resolvedActions = await runWithWorkspace(
+      body.wid,
+      async (tx) => {
+        const resolved = await resolveExecutionRecipients(tx, body.wid, actions);
+        await assertExecutionMembers(tx, body.wid, resolved);
+        return resolved;
+      },
+      ctx.payload.sub,
+    );
+    const created = await finalizeExecutionClaim({
+      wid: body.wid,
+      userId: ctx.payload.sub,
+      claim,
+      plan: {
+        summary: tracked.plan!.summary,
+        reasoning: tracked.plan!.reasoning,
+        actions: resolvedActions,
+      } as unknown as Prisma.InputJsonValue,
+      sources: sourceBundle.refs as unknown as Prisma.InputJsonValue,
+      inputTokens,
+      outputTokens,
     });
+    claim = null;
     return NextResponse.json({ code: 200, data: created, message: apiMsg(req, "ok") });
   } catch (error) {
+    if (claim) {
+      await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
+    }
+    if (error instanceof ExecutionClaimBusyError) {
+      return NextResponse.json(
+        { code: 409, message: apiMsg(req, "delegationInProgress"), data: null },
+        { status: 409 },
+      );
+    }
+    if (error instanceof ExecutionClaimOwnedByOtherError) {
+      return NextResponse.json(
+        { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
+        { status: 409 },
+      );
+    }
     if (error instanceof ExecutionSourceError) {
       return NextResponse.json(
         { code: 422, message: apiMsg(req, "executionSourceError"), data: null },
@@ -211,24 +266,6 @@ async function postAgentExecution(req: NextRequest) {
     }
     if (error instanceof ExecutionPlanError) {
       return NextResponse.json({ code: 422, message: error.message, data: null }, { status: 422 });
-    }
-    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
-      const duplicate = await runWithWorkspace(body.wid, async (tx) =>
-        tx.agentExecution.findUnique({
-          where: {
-            workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
-          },
-        }),
-      );
-      if (duplicate) {
-        if (duplicate.actorId !== ctx.payload.sub) {
-          return NextResponse.json(
-            { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
-            { status: 409 },
-          );
-        }
-        return NextResponse.json({ code: 200, data: duplicate, message: apiMsg(req, "ok") });
-      }
     }
     const quotaGuard = aiQuotaExceededResponse(req, error);
     if (quotaGuard) return quotaGuard;
@@ -267,7 +304,7 @@ async function getAgentExecutions(req: NextRequest) {
         workspaceId: wid,
         // planning 是模型生成阶段的内部占位，不是用户可见的执行记录；
         // 失败/成功会转成 pending 或 dead_letter 后再出现。
-        status: { not: "planning" },
+        status: { not: EXECUTION_CLAIM_STATUS },
         ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
       },
       orderBy: { createdAt: "desc" },
