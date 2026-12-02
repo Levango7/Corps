@@ -65,6 +65,7 @@ vi.mock("@/lib/ai/execution/plan", async (importOriginal) => ({
 }));
 
 import { POST } from "@/app/api/v1/ai/execution/route";
+import { EXECUTION_MAX_INPUT_TOKENS } from "@/lib/ai/execution/plan";
 
 function request(body: Record<string, unknown>) {
   return new Request("http://localhost/api/v1/ai/execution", {
@@ -116,6 +117,7 @@ describe("decision execution API", () => {
       fn({
         agentExecution: {
           findUnique: mocks.findUnique,
+          findFirst: mocks.findUnique,
           create: mocks.create,
           updateMany: mocks.updateExecution,
           deleteMany: mocks.deleteExecution,
@@ -249,6 +251,56 @@ describe("decision execution API", () => {
     expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
   });
 
+  it("模型无有效计划时释放占位并返回 502", async () => {
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: null,
+      usage: { inputTokens: 10, outputTokens: 5 },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(502);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+  });
+
+  it("模型用量超出上限时释放占位并返回 429", async () => {
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: {
+        summary: "决策执行",
+        reasoning: "形成文档并分派",
+        actions: [
+          { type: "createDocument", title: "决策文档", markdown: "# 决策" },
+          {
+            type: "createTask",
+            title: "跟进",
+            description: "完成跟进",
+            priority: "high",
+            assigneeId: "member-1",
+          },
+        ],
+      },
+      usage: { inputTokens: EXECUTION_MAX_INPUT_TOKENS + 1, outputTokens: 5 },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(429);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+  });
+
+  it("计划校验失败时释放占位并返回 422", async () => {
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: {
+        summary: "决策执行",
+        reasoning: "动作不足",
+        actions: [{ type: "createDocument", title: "决策文档", markdown: "# 决策" }],
+      },
+      usage: { inputTokens: 10, outputTokens: 5 },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(422);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+  });
+
   it("合法计划写入 token 和待执行记录", async () => {
     mocks.withUsageTracking.mockResolvedValue({
       plan: {
@@ -351,6 +403,7 @@ describe("decision execution API", () => {
     );
     expect(response.status).toBe(422);
     expect(mocks.withUsageTracking).not.toHaveBeenCalled();
+    expect(mocks.create).not.toHaveBeenCalled();
   });
 
   it("材料类型或 UUID 非法时 400", async () => {

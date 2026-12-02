@@ -117,9 +117,12 @@ Corps 已具备任务、文档、决策、成员治理、通知和编辑器能�
 - 并发保护（2026-12-01）：模型调用前写 `planning` 占位，靠 `agent_executions` 的
   `(workspaceId, delegationId)` 唯一键串行化；并发请求返回 409 且不记失败。租约 30 分钟，
   只允许原执行者或 owner/admin 接管；跨周过期占位由 cron 清理。通用
-  `/api/v1/ai/execution` 的客户端委托复用同一占位机制（见 5.4）。租约是无心跳的
+  `/api/v1/ai/execution` 的客户端委托复用同一占位模式（见 5.4）。租约是无心跳的
   尽力成本护栏：若模型调用/进程暂停超过 30 分钟，接管者仍可能发起第二次模型调用；
   彻底消除需要带心跳的专用锁表，属于后续硬化。
+- 已知边界：任一具备 `ai`/`documents`/`tasks` 创建权限的成员都可立即运行工作区周计划并
+  占用本周键；若 owner/admin 的 cron 随后竞争，本周会跳过该计划。当前视为工作区共享
+  调度权；若产品要求仅 owner/admin 可触发，需要另加权限，不能靠执行者角色隐式限制。
 - 已知边界：计划表 RLS 是工作区级，角色由 API 与运行期成员复核控制；数据库层未表达
   viewer 只读。新增写入口必须复用同一 API 权限与运行期校验。
 
@@ -147,22 +150,28 @@ Corps 已具备任务、文档、决策、成员治理、通知和编辑器能�
 
 - `/api/v1/ai/execution` 接受客户端生成的 `delegationId`；同一工作区同一委托键只允许一条
   记录。此前只有“先查再建 + P2002 兜底”，并发重试可能让多条请求同时进入模型。本批把
-  A2 的占位模式抽成共享 helper `web/lib/ai/execution/claim.ts`，通用接口与周循环共用。
-- 模型调用前 `acquireExecutionClaim` 创建 `planning` 占位并写 30 分钟 `leaseUntil`；只有
-  创建成功或合法接管成功才读取材料与调用模型，材料读取仍在占位前完成，越权材料不产生占位。
+  A2 的占位模式抽成通用 helper `web/lib/ai/execution/claim.ts` 并接入通用接口；周循环
+  保留独立实现（需要 owner/admin 接管与周键语义），两者共享同一状态约束、唯一键与租约
+  参数，后续合并需显式统一接管策略，不能假设两份实现会自动同步。
+- 材料在占位前读取；`acquireExecutionClaim` 仅在材料可读后创建 `planning` 占位并写 30 分钟
+  `leaseUntil`，只有占位创建或合法接管成功才调用模型，越权或缺失材料不产生占位。
 - 唯一键冲突时读取既有记录：同 actor 的已完成/失败记录直接返回（幂等重放）；同 actor 的
   fresh `planning` 返回 409 且不调用模型；已存在的 fresh 占位在快速查重阶段也不会被当作
   成功结果返回；其他成员一律 409，不泄露记录内容。租约过期后只允许同 actor 通过带
-  `status/actor/leaseUntil` 条件的 `updateMany` 接管，接管落败按忙碌处理（不误判为失败、
-  不写 `dead_letter`）。
+  `status/actor/leaseUntil` 条件的 `updateMany` 接管，接管时同步刷新 `input`/`sources`，
+  避免落库输入与本次模型使用的委托不一致；接管落败按忙碌处理（不误判为失败、不写
+  `dead_letter`）。
 - 成功时 `finalizeExecutionClaim` 原子推进到 `pending`，条件包含 id、工作区、状态、actor 与
   精确租约时间；计划校验、引用校验、额度或模型失败时 `releaseExecutionClaim` 只删除自己
   仍持有的占位，避免覆盖接管者的记录。
-- `planning` 仍是内部占位：执行列表以 `status: { not: "planning" }` 过滤，worker 只认领
-  `pending/processing`。本批不新增迁移，复用 `20261201073000_allow_planning_status` 已扩展
-  的 CHECK 约束。
+- `planning` 仍是内部占位：执行列表以状态常量过滤，worker 只认领 `pending/processing`。
+  本批不新增迁移，复用 `20261201073000_allow_planning_status` 已扩展的 CHECK 约束。
 - 已知边界与 5.2 相同：租约无心跳，模型调用或进程暂停超过 30 分钟仍可能二次调用；彻底
   消除需要带心跳的专用锁表。通用接口不提供周键语义，`weekly-` 前缀仍由 schema 拒绝。
+- 已知边界：过期 `planning` 的兜底清理复用周循环 cron 的全表清扫（不区分周键）；若该 cron
+  长期未运行，只有原 actor 能在租约过期后接管，其他成员会持续收到 409。`delegationId` 由
+  客户端生成，API 只约束格式；UI 使用 UUID，但可预测的键可能被他人先占用，形成 30 分钟
+  阻塞或“键是否已存在”的差异，当前按低风险接受。
 
 ## 6. 后续扩张原则
 

@@ -92,12 +92,15 @@ async function postAgentExecution(req: NextRequest) {
   }
 
   // 查重必须先于模型调用：重试不增加费用，也不产生第二份执行记录。
-  const existing = await runWithWorkspace(body.wid, async (tx) =>
-    tx.agentExecution.findUnique({
-      where: {
-        workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
-      },
-    }),
+  const existing = await runWithWorkspace(
+    body.wid,
+    async (tx) =>
+      tx.agentExecution.findUnique({
+        where: {
+          workspaceId_delegationId: { workspaceId: body.wid, delegationId: body.delegationId },
+        },
+      }),
+    ctx.payload.sub,
   );
   if (existing) {
     // delegationId 是客户端生成的，但幂等记录可能含决策文档正文与材料元数据。
@@ -243,10 +246,13 @@ async function postAgentExecution(req: NextRequest) {
     if (claim) {
       await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
     }
-    if (
-      error instanceof ExecutionClaimBusyError ||
-      error instanceof ExecutionClaimOwnedByOtherError
-    ) {
+    if (error instanceof ExecutionClaimBusyError) {
+      return NextResponse.json(
+        { code: 409, message: apiMsg(req, "delegationInProgress"), data: null },
+        { status: 409 },
+      );
+    }
+    if (error instanceof ExecutionClaimOwnedByOtherError) {
       return NextResponse.json(
         { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
         { status: 409 },
@@ -298,7 +304,7 @@ async function getAgentExecutions(req: NextRequest) {
         workspaceId: wid,
         // planning 是模型生成阶段的内部占位，不是用户可见的执行记录；
         // 失败/成功会转成 pending 或 dead_letter 后再出现。
-        status: { not: "planning" },
+        status: { not: EXECUTION_CLAIM_STATUS },
         ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
       },
       orderBy: { createdAt: "desc" },

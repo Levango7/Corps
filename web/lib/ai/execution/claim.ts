@@ -127,7 +127,12 @@ export async function acquireExecutionClaim(input: {
                 { leaseUntil: null, updatedAt: { lt: staleBefore } },
               ],
             },
-            data: { lastError: null, leaseUntil: nextLease },
+            data: {
+              lastError: null,
+              input: input.input,
+              sources: input.sources,
+              leaseUntil: nextLease,
+            },
           }),
         ),
       input.userId,
@@ -177,7 +182,9 @@ export async function finalizeExecutionClaim(input: {
           },
         });
         if (updated.count !== 1) throw new ExecutionClaimBusyError("claim expired");
-        const row = await tx2.agentExecution.findUnique({ where: { id: input.claim.id } });
+        const row = await tx2.agentExecution.findFirst({
+          where: { id: input.claim.id, workspaceId: input.wid },
+        });
         if (!row) throw new ExecutionClaimBusyError("claim disappeared");
         return row;
       }),

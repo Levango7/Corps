@@ -275,6 +275,10 @@ export const API_MESSAGES = {
     zh: "该委托编号已被其他执行占用，请重新发起委托",
     en: "This delegation ID is already used by another execution. Start a new delegation.",
   },
+  delegationInProgress: {
+    zh: "该委托仍在处理中，请稍后重试",
+    en: "This delegation is still being processed. Please retry later.",
+  },
   executionSourceError: {
     zh: "所选材料不可用、无权访问，或决策文档未正确引用来源，请检查后重试",
     en: "The selected material is unavailable or not accessible, or the decision document did not cite its sources correctly. Check and retry.",
