@@ -64,7 +64,9 @@ function buildBlock(body: string): string {
 
 /** 去掉模型伪造的同名回访段，保证系统生成段不可被模型覆盖。 */
 export function stripFollowUpSection(markdown: string): string {
-  const pattern = /(?:^|\n)[ \t]{0,3}##\s*上次决策回访（系统生成）[\s\S]*?(?=\n[ \t]{0,3}##\s|$)/g;
+  // 伪段结束于下一个同级/更高级标题（H1/H2）；H3 及以下视为伪段内容一并删除。
+  const pattern =
+    /(?:^|\n)[ \t]{0,3}##\s*上次决策回访（系统生成）[\s\S]*?(?=\n[ \t]{0,3}#{1,2}\s|$)/g;
   const stripped = markdown.replace(pattern, "");
   // 没有伪造段时保持原文（包括代码块内的空行），只在确实删除后做局部空白归一化。
   if (stripped === markdown) return markdown;
