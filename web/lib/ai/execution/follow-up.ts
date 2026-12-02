@@ -26,8 +26,11 @@ function readActions(value: unknown): unknown[] {
 function safeTitle(value: string): string {
   const cleaned = Array.from(
     value
+      .replace(/&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]+);/gi, "")
       .replace(/\[\s*S\d+\s*\]/gi, "")
       .replace(/[\\`*_[\]()#|<>]/g, "")
+      // 行/段分隔符、双向控制符与其余控制格式字符在“系统生成”段里会造成视觉伪造。
+      .replace(/[\p{Cc}\p{Cf}\u2028\u2029]+/gu, " ")
       .replace(/[\r\n\t]+/g, " ")
       .trim(),
   )
@@ -61,10 +64,11 @@ function buildBlock(body: string): string {
 
 /** 去掉模型伪造的同名回访段，保证系统生成段不可被模型覆盖。 */
 export function stripFollowUpSection(markdown: string): string {
-  return markdown
-    .replace(/(?:^|\n)##\s*上次决策回访（系统生成）[\s\S]*?(?=\n##\s|$)/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trimEnd();
+  const pattern = /(?:^|\n)[ \t]{0,3}##\s*上次决策回访（系统生成）[\s\S]*?(?=\n[ \t]{0,3}##\s|$)/g;
+  const stripped = markdown.replace(pattern, "");
+  // 没有伪造段时保持原文（包括代码块内的空行），只在确实删除后做局部空白归一化。
+  if (stripped === markdown) return markdown;
+  return stripped.replace(/\n{3,}/g, "\n\n").trimEnd();
 }
 
 /** 服务端追加回访段；模型同名的伪造段先剥离。 */
@@ -77,7 +81,14 @@ export function appendFollowUpSection(markdown: string, block: string): string {
 function taskLine(task: TaskRow | undefined, fallbackTitle: string, now: Date): string {
   if (!task) return `- ${safeTitle(fallbackTitle)}：任务记录已不存在`;
   const deleted = Boolean(task.deletedAt);
-  const state = deleted ? "已删除" : task.blocked ? "阻塞" : statusLabel(task.status);
+  // done 优先于 blocked：完成但遗留 blocked=true 的任务不能显示成未完成的阻塞任务。
+  const state = deleted
+    ? "已删除"
+    : task.status === "done"
+      ? "已完成"
+      : task.blocked
+        ? "阻塞"
+        : statusLabel(task.status);
   const priority =
     task.priority === "urgent" || task.priority === "high" ? `，${task.priority}` : "";
   const due = task.dueDate ? `，截止 ${dateOnly(task.dueDate)}` : "";
@@ -114,9 +125,8 @@ export async function loadWeeklyFollowUp(
 
     const privileged = role === "owner" || role === "admin";
     if (previous.actorId !== userId && !privileged) {
-      return buildBlock(
-        `- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周决策由其他成员生成，当前无权回访其任务事实。`,
-      );
+      // 不在普通成员面前确认他人执行存在；与“无记录”共用中性说明。
+      return buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无可用决策记录。`);
     }
 
     switch (previous.status) {
@@ -177,9 +187,10 @@ export async function loadWeeklyFollowUp(
       const task = tasksById.get(item.id);
       return Boolean(task && task.status === "done" && !task.deletedAt);
     }).length;
-    const blocked = visible.filter(
-      (item) => tasksById.get(item.id)?.blocked && !tasksById.get(item.id)?.deletedAt,
-    ).length;
+    const blocked = visible.filter((item) => {
+      const task = tasksById.get(item.id);
+      return Boolean(task && task.blocked && task.status !== "done" && !task.deletedAt);
+    }).length;
     const overdue = visible.filter((item) => {
       const task = tasksById.get(item.id);
       return Boolean(
@@ -191,7 +202,8 @@ export async function loadWeeklyFollowUp(
 
     const lines = visible.map((item) => taskLine(tasksById.get(item.id), item.title, now));
     if (remaining > 0) lines.push(`- 另有 ${remaining} 个任务未展开。`);
-    const summary = `- 上周执行共创建 ${taskRefs.length} 个后续任务：完成 ${done}，未完成 ${
+    const scope = remaining > 0 ? `前 ${visible.length} 个` : "全部";
+    const summary = `- 上周执行共创建 ${taskRefs.length} 个后续任务（${scope}）：完成 ${done}，未完成 ${
       visible.length - done - deleted
     }，阻塞 ${blocked}，逾期 ${overdue}。`;
     const block = buildBlock(
