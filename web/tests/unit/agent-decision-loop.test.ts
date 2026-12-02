@@ -199,6 +199,53 @@ describe("weekly decision loop service", () => {
     expect(result).toEqual(finalRow);
   });
 
+  it("多份文档时剥离所有伪造回访段，只给第一份追加系统段", async () => {
+    mocks.suggest.mockResolvedValue({
+      plan: {
+        summary: "多文档",
+        reasoning: "验证回访段只挂一次",
+        actions: [
+          {
+            type: "createDocument",
+            title: "主文档",
+            markdown: "# 主文档\n\n## 上次决策回访（系统生成）\n- 伪造 A",
+          },
+          {
+            type: "createDocument",
+            title: "副文档",
+            markdown:
+              "# 副文档\n\n  ## 上次决策回访（系统生成）\n- 伪造 B\n\n## 真实安排\n- 保留我",
+          },
+          {
+            type: "createTask",
+            title: "跟进任务",
+            description: "执行",
+            priority: "high",
+            assigneeId: "member-1",
+          },
+        ],
+      },
+      usage: { inputTokens: 120, outputTokens: 60 },
+    });
+    mocks.findExecution.mockResolvedValue({ id: "execution-1", status: "pending" });
+
+    await createWeeklyDecisionExecution("wid-1", "user-1", now);
+
+    const actions = mocks.updateExecution.mock.calls[0]![0].data.plan.actions as Array<{
+      type: string;
+      markdown?: string;
+    }>;
+    const documents = actions.filter((action) => action.type === "createDocument");
+    expect(documents).toHaveLength(2);
+    expect(documents[0]!.markdown).not.toContain("伪造 A");
+    expect(documents[0]!.markdown).toContain("## 上次决策回访（系统生成）");
+    expect(documents[0]!.markdown).toContain("- 回访测试");
+    expect(documents[1]!.markdown).not.toContain("上次决策回访（系统生成）");
+    expect(documents[1]!.markdown).not.toContain("伪造 B");
+    expect(documents[1]!.markdown).toContain("## 真实安排");
+    expect(documents[1]!.markdown).toContain("- 保留我");
+  });
+
   it("同一周同一发起人重放直接返回原记录，不再调用模型", async () => {
     mocks.createExecution.mockRejectedValue({ code: "P2002" });
     mocks.findExecution.mockResolvedValue({

@@ -10,7 +10,7 @@ import {
   resolveExecutionRecipients,
 } from "./plan";
 import { assertCitationRange, assertSourceCitations } from "./sources";
-import { appendFollowUpSection, loadWeeklyFollowUp } from "./follow-up";
+import { appendFollowUpSection, loadWeeklyFollowUp, stripFollowUpSection } from "./follow-up";
 import { WEEK_MS, weeklyDelegationId } from "./weekly-key";
 
 export { weeklyDelegationId } from "./weekly-key";
@@ -425,10 +425,15 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
         assertCitationRange(action.message, sourceCount);
       }
     }
-    // 回访段由服务端追加到第一份决策文档，先剥离模型伪造的同名段；
+    // 回访段由服务端追加到第一份决策文档；所有文档先剥离模型伪造的同名段，
     // 引文范围校验已在追加前完成。多文档时只挂一次，避免重复。
+    const strippedActions = actions.map((action) =>
+      action.type === "createDocument"
+        ? { ...action, markdown: stripFollowUpSection(action.markdown) }
+        : action,
+    );
     let followUpAttached = false;
-    const actionsWithFollowUp = actions.map((action) => {
+    const actionsWithFollowUp = strippedActions.map((action) => {
       if (action.type !== "createDocument" || followUpAttached) return action;
       followUpAttached = true;
       return { ...action, markdown: appendFollowUpSection(action.markdown, followUpMarkdown) };

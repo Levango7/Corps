@@ -84,7 +84,7 @@ describeDb("周决策回访（真库）", () => {
   it("从真实 plan/results 回查任务状态，清洗伪引用且不读描述", async () => {
     const { loadWeeklyFollowUp } = await import("@/lib/ai/execution/follow-up");
     const block = await loadWeeklyFollowUp(owner.workspace.id, owner.user.id, "member", now);
-    expect(block).toContain("共创建 2 个后续任务：完成 1，未完成 1，阻塞 0，逾期 1");
+    expect(block).toContain("共创建 2 个后续任务（全部）：完成 1，未完成 1，阻塞 0，逾期 1");
     expect(block).toContain("已完成任务");
     expect(block).toContain("逾期任务");
     expect(block).not.toContain("[S1]");
