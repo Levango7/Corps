@@ -10,12 +10,15 @@ import {
   resolveExecutionRecipients,
 } from "./plan";
 import { assertCitationRange, assertSourceCitations } from "./sources";
+import { appendFollowUpSection, loadWeeklyFollowUp } from "./follow-up";
+import { WEEK_MS, weeklyDelegationId } from "./weekly-key";
+
+export { weeklyDelegationId } from "./weekly-key";
 
 export const WEEKLY_DECISION_INPUT =
   "请根据当前工作区事实做本周运营决策：识别本周优先事项、逾期/阻塞、风险目标和待处理审批，形成一份周运营决策文档，创建后续任务并指派给真实工作区成员，同时通知相关成员。不要编造不存在的任务、成员或数字；信息不足写入待确认。";
 
 export const DECISION_LOOP_CADENCE = "weekly";
-const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 
 export class DecisionLoopError extends Error {
   constructor(
@@ -76,14 +79,6 @@ export function defaultWeeklyRunAt(now = new Date()): Date {
   if (addDays === 0 && candidate <= now) addDays = 7;
   candidate.setUTCDate(candidate.getUTCDate() + addDays);
   return candidate;
-}
-
-/** ISO 周一开始的日期，作为同一工作区一周内的幂等键。 */
-export function weeklyDelegationId(now = new Date()): string {
-  const day = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-  const offset = (day.getUTCDay() + 6) % 7;
-  day.setUTCDate(day.getUTCDate() - offset);
-  return `weekly-${day.toISOString().slice(0, 10)}`;
 }
 
 function nextFutureRunAt(nextRunAt: Date, now: Date): Date {
@@ -389,6 +384,8 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
   const claim = acquired.claim;
 
   try {
+    // 回访事实只读、在模型调用前加载；读取失败由 loader 降级为说明，不阻断本周决策。
+    const followUpMarkdown = await loadWeeklyFollowUp(wid, userId, actorRole, now);
     const tracked = await withUsageTracking(
       {
         workspaceId: wid,
@@ -399,6 +396,7 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
       async () => {
         const generated = await suggestOrchestrationWithUsage(wid, userId, WEEKLY_DECISION_INPUT, {
           mode: "execution",
+          followUpMarkdown,
         });
         return { result: generated, usage: generated.usage };
       },
@@ -427,11 +425,19 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
         assertCitationRange(action.message, sourceCount);
       }
     }
+    // 回访段由服务端追加到第一份决策文档，先剥离模型伪造的同名段；
+    // 引文范围校验已在追加前完成。多文档时只挂一次，避免重复。
+    let followUpAttached = false;
+    const actionsWithFollowUp = actions.map((action) => {
+      if (action.type !== "createDocument" || followUpAttached) return action;
+      followUpAttached = true;
+      return { ...action, markdown: appendFollowUpSection(action.markdown, followUpMarkdown) };
+    });
 
     return await runWithWorkspace(
       wid,
       async (tx) => {
-        const resolvedActions = await resolveExecutionRecipients(tx, wid, actions);
+        const resolvedActions = await resolveExecutionRecipients(tx, wid, actionsWithFollowUp);
         await assertExecutionMembers(tx, wid, resolvedActions);
         return runWithAuthOpTx(tx, "cron", async (tx2) => {
           const updated = await tx2.agentExecution.updateMany({

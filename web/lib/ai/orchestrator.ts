@@ -44,6 +44,8 @@ export interface SuggestOrchestrationOptions {
   mode?: "advisory" | "execution";
   /** 已由服务端读取并截断的材料提示，不来自客户端。 */
   sourcesMarkdown?: string;
+  /** 上一周决策的回访事实；只读数据，与材料来源严格分开，不触发 [S#] 强制引用。 */
+  followUpMarkdown?: string;
 }
 
 /**
@@ -300,7 +302,10 @@ export async function suggestOrchestrationWithUsage(
   );
 
   const systemPrompt = executionMode
-    ? buildDecisionExecutionSystemPrompt(Boolean(options.sourcesMarkdown))
+    ? buildDecisionExecutionSystemPrompt(
+        Boolean(options.sourcesMarkdown),
+        Boolean(options.followUpMarkdown),
+      )
     : buildOrchestrationSystemPrompt();
   const prompt = executionMode
     ? buildDecisionExecutionUserPrompt(
@@ -308,6 +313,7 @@ export async function suggestOrchestrationWithUsage(
         userRequest ?? "",
         options.sourcesMarkdown ?? "",
         userId,
+        options.followUpMarkdown ?? "",
       )
     : buildOrchestrationUserPrompt(context, userRequest);
 
