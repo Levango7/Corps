@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { Prisma } from "@prisma/client";
+
+let finalizedData: Record<string, unknown> | null = null;
 
 const mocks = vi.hoisted(() => ({
   getUserId: vi.fn(),
@@ -9,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   runWithAuthOpTx: vi.fn(),
   findUnique: vi.fn(),
   create: vi.fn(),
+  updateExecution: vi.fn(),
+  deleteExecution: vi.fn(),
   withUsageTracking: vi.fn(),
   isAiConfigured: vi.fn(),
   checkRateLimit: vi.fn(),
@@ -99,8 +102,25 @@ describe("decision execution API", () => {
     mocks.assertExecutionMembers.mockResolvedValue(undefined);
     mocks.loadSources.mockResolvedValue({ refs: [], prompt: "" });
     mocks.appendEvidence.mockImplementation((markdown: string) => markdown);
+    finalizedData = null;
+    mocks.findUnique.mockImplementation(async () =>
+      finalizedData ? { id: "execution-2", ...finalizedData } : null,
+    );
+    mocks.create.mockImplementation(async ({ data }) => ({ id: "execution-2", ...data }));
+    mocks.updateExecution.mockImplementation(async ({ data }) => {
+      finalizedData = data as Record<string, unknown>;
+      return { count: 1 };
+    });
+    mocks.deleteExecution.mockResolvedValue({ count: 1 });
     mocks.runWithWorkspace.mockImplementation(async (_wid, fn) =>
-      fn({ agentExecution: { findUnique: mocks.findUnique, create: mocks.create } }),
+      fn({
+        agentExecution: {
+          findUnique: mocks.findUnique,
+          create: mocks.create,
+          updateMany: mocks.updateExecution,
+          deleteMany: mocks.deleteExecution,
+        },
+      }),
     );
   });
 
@@ -144,19 +164,92 @@ describe("decision execution API", () => {
       },
       usage: { inputTokens: 100, outputTokens: 50 },
     });
-    mocks.create.mockRejectedValue(
-      new Prisma.PrismaClientKnownRequestError("unique constraint", {
-        code: "P2002",
-        clientVersion: "test",
-      }),
-    );
+    mocks.create.mockRejectedValue({ code: "P2002" });
     const response = await POST(request(body));
     expect(response.status).toBe(409);
     expect((await response.json()).data).toBeNull();
   });
 
+  it("已存在的 fresh planning 占位按忙碌返回，不当作成功重放", async () => {
+    mocks.findUnique.mockResolvedValue({
+      id: "execution-2",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: new Date(Date.now() + 60_000),
+      updatedAt: new Date(),
+    });
+    mocks.create.mockRejectedValue({ code: "P2002" });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(409);
+    expect((await response.json()).data).toBeNull();
+    expect(mocks.withUsageTracking).not.toHaveBeenCalled();
+  });
+
+  it("同 delegation 正在生成时 409，不调用模型", async () => {
+    mocks.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce({
+      id: "execution-2",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: new Date(Date.now() + 60_000),
+      updatedAt: new Date(),
+    });
+    mocks.create.mockRejectedValue({ code: "P2002" });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(409);
+    expect(mocks.withUsageTracking).not.toHaveBeenCalled();
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+  });
+
+  it("stale planning 占位可由同一发起人接管", async () => {
+    const stale = {
+      id: "execution-2",
+      actorId: "user-1",
+      status: "planning",
+      leaseUntil: new Date(Date.now() - 31 * 60_000),
+      updatedAt: new Date(Date.now() - 31 * 60_000),
+    };
+    const claimed = { ...stale, leaseUntil: new Date(Date.now() + 30 * 60_000) };
+    mocks.findUnique
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(claimed);
+    mocks.create.mockRejectedValue({ code: "P2002" });
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: {
+        summary: "接管后生成",
+        reasoning: "继续原委托",
+        actions: [
+          { type: "createDocument", title: "决策文档", markdown: "# 决策" },
+          {
+            type: "createTask",
+            title: "跟进",
+            description: "完成跟进",
+            priority: "high",
+            assigneeId: "member-1",
+          },
+        ],
+      },
+      usage: { inputTokens: 10, outputTokens: 5 },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    expect(mocks.withUsageTracking).toHaveBeenCalledTimes(1);
+    expect(mocks.updateExecution).toHaveBeenCalledTimes(2);
+  });
+
+  it("模型失败时释放自己持有的 planning 占位", async () => {
+    mocks.withUsageTracking.mockRejectedValue(new Error("model down"));
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(500);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+  });
+
   it("合法计划写入 token 和待执行记录", async () => {
-    mocks.findUnique.mockResolvedValue(null);
     mocks.withUsageTracking.mockResolvedValue({
       plan: {
         summary: "决策执行",
@@ -192,7 +285,6 @@ describe("decision execution API", () => {
   });
 
   it("指定材料时使用执行模式并在计划中保存来源证据", async () => {
-    mocks.findUnique.mockResolvedValue(null);
     const ref = {
       type: "meeting_minutes",
       id: "00000000-0000-4000-8000-000000000010",
