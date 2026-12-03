@@ -51,10 +51,13 @@ function makeTx() {
     task: { findMany: vi.fn(), create: vi.fn(), count: vi.fn() },
     document: { findMany: vi.fn(), count: vi.fn() },
     member: { count: vi.fn() },
+    // 决策锚点校验（2026-12-02）：create_task 需要一条已存在的决策
+    decision: { findFirst: vi.fn().mockResolvedValue({ id: "d-1" }) },
   } as unknown as Parameters<typeof searchTasksTool.execute>[1]["tx"];
 }
 
-const ctx = { workspaceId: "ws-1", userId: "u-1", tx: makeTx() };
+/** 带决策锚点的上下文（AI 写操作必须绑定决策） */
+const ctx = { workspaceId: "ws-1", userId: "u-1", decisionId: "d-1", tx: makeTx() };
 
 describe("seed-templates", () => {
   it("提供 6 个预置模板，名称唯一且分类合法", () => {
@@ -195,6 +198,21 @@ describe("builtins 内置工具", () => {
         where: expect.objectContaining({ workspaceId: "ws-1" }),
       }),
     );
+  });
+
+  it("create_task：缺决策锚点即被拒（AI 写操作必须绑定决策，2026-12-02）", async () => {
+    const noAnchor = { workspaceId: "ws-1", userId: "u-1", tx: makeTx() };
+    const res = await createTaskTool.execute({ title: "没有决策锚点的任务" }, noAnchor);
+    expect(res).toMatchObject({ success: false });
+    expect((res as { error: string }).error).toContain("决策");
+  });
+
+  it("create_task：决策不属于当前工作区即被拒", async () => {
+    const tx = makeTx();
+    (tx.decision.findFirst as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+    const res = await createTaskTool.execute({ title: "越权决策锚点" }, { ...ctx, tx });
+    expect(res).toMatchObject({ success: false });
+    expect((res as { error: string }).error).toContain("决策");
   });
 
   it("create_task：title 校验（空 / 超长 / 非法 dueDate）", async () => {

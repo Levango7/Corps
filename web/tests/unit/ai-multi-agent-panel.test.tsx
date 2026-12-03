@@ -280,12 +280,16 @@ describe("MultiAgentPanel", () => {
         body: JSON.stringify({ wid: WID, task: "拆解需求" }),
       }),
     );
+    // API 调用只证明请求已发出；必须等协调结果提交到渲染后再断言内容。
+    // 覆盖率插桩/慢 runner 下「api 已调用」早于 React 提交，直接 getByText 会偶发红。
+    await waitFor(() => expect(screen.getByText("拆解需求文档")).toBeInTheDocument());
     expect(screen.getAllByText("拆解员").length).toBeGreaterThan(0);
-    expect(screen.getByText("拆解需求文档")).toBeInTheDocument();
     expect(screen.getByText("与任务拆解能力匹配")).toBeInTheDocument();
     expect(screen.getByText("已拆解为 3 个子任务")).toBeInTheDocument();
     expect(screen.getByText(/ai\.aiAgent:handoff/)).toBeInTheDocument();
-    expect(mocks.toast).toHaveBeenCalledWith("success", "ai.aiAgent:coordinate");
+    await waitFor(() =>
+      expect(mocks.toast).toHaveBeenCalledWith("success", "ai.aiAgent:coordinate"),
+    );
   });
 
   it("协调结果 assignments 为空 → toast warning noAgents；输入为空时执行 disabled", async () => {

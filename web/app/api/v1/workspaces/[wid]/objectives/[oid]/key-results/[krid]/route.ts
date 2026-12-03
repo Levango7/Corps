@@ -45,23 +45,27 @@ async function patchObjectivesKeyResultsByOidByKrid(
     const body = await req.json();
     const validated = patchSchema.parse(body);
 
-    const existing = await runWithWorkspace(
-      wid,
-      (tx) =>
-        tx.keyResult.findUnique({ where: { id: krid }, select: { id: true, objectiveId: true } }),
-      ctx.payload.sub,
-    );
-    if (!existing || existing.objectiveId !== oid) {
-      return NextResponse.json(
-        { code: 404, message: apiMsg(req, "keyResultNotFound"), data: null },
-        { status: 404 },
-      );
-    }
-
-    const updated = await runWithWorkspace(
+    // 归属校验 + 更新 + 重算父目标进度（同一事务内原子完成）
+    // 2026-12-02 安全修复：此前这里只校验 `existing.objectiveId !== oid`（路径一致性），
+    // **从不校验该 objective 属于 wid**；而 key_results 既无租户键也不在引擎层 RLS
+    // 保护范围（ADR-010 P 类豁免），生产 RLS 未通电时"父表策略拒绝→整体回滚"的
+    // 兜底不成立 ⇒ 跨租户改/删他人关键结果可达（2026-12-02 评估复核）。
+    // 现在事务内同时校验「父目标属于 wid」与「KR 的 objective 与路径 oid 一致」，
+    // 并把校验/更新/重算合并进单事务，避免并发删除导致 P2025 泄漏为 500。
+    const result = await runWithWorkspace(
       wid,
       async (tx) => {
-        const kr = await tx.keyResult.update({
+        // 1. 事务内校验 KR 存在、其 Objective 属于当前工作区、且与路径 oid 一致
+        const kr = await tx.keyResult.findUnique({
+          where: { id: krid },
+          select: { id: true, objectiveId: true, objective: { select: { workspaceId: true } } },
+        });
+        if (!kr || kr.objectiveId !== oid || kr.objective.workspaceId !== wid) {
+          return { notFound: true as const, data: null };
+        }
+
+        // 2. 同事务内更新 KR
+        const updated = await tx.keyResult.update({
           where: { id: krid },
           data: {
             ...validated,
@@ -74,7 +78,7 @@ async function patchObjectivesKeyResultsByOidByKrid(
           },
         });
 
-        // 重算父目标进度
+        // 3. 同事务内重算父目标进度
         const allKrs = await tx.keyResult.findMany({
           where: { objectiveId: oid },
           select: { currentValue: true, targetValue: true, weight: true },
@@ -84,12 +88,19 @@ async function patchObjectivesKeyResultsByOidByKrid(
           data: { progress: computeProgress(allKrs) },
         });
 
-        return kr;
+        return { notFound: false as const, data: updated };
       },
       ctx.payload.sub,
     );
 
-    return NextResponse.json({ code: 200, data: updated });
+    if (result.notFound) {
+      return NextResponse.json(
+        { code: 404, message: apiMsg(req, "keyResultNotFound"), data: null },
+        { status: 404 },
+      );
+    }
+
+    return NextResponse.json({ code: 200, data: result.data });
   } catch (error) {
     if (error instanceof z.ZodError) {
       return NextResponse.json(
@@ -134,25 +145,23 @@ async function deleteObjectivesKeyResultsByOidByKrid(
   if (limited) return limited;
 
   try {
-    const existing = await runWithWorkspace(
-      wid,
-      (tx) =>
-        tx.keyResult.findUnique({ where: { id: krid }, select: { id: true, objectiveId: true } }),
-      ctx.payload.sub,
-    );
-    if (!existing || existing.objectiveId !== oid) {
-      return NextResponse.json(
-        { code: 404, message: apiMsg(req, "keyResultNotFound"), data: null },
-        { status: 404 },
-      );
-    }
-
-    await runWithWorkspace(
+    // 归属校验 + 删除 + 重算父目标进度（同一事务内原子完成）
+    // 2026-12-02 安全修复：同 PATCH 分支——校验「父目标属于 wid」+「objective 与路径
+    // oid 一致」，校验/删除/重算合并进单事务。
+    const notFound = await runWithWorkspace(
       wid,
       async (tx) => {
+        // 1. 事务内校验 KR 存在、其 Objective 属于当前工作区、且与路径 oid 一致
+        const kr = await tx.keyResult.findUnique({
+          where: { id: krid },
+          select: { id: true, objectiveId: true, objective: { select: { workspaceId: true } } },
+        });
+        if (!kr || kr.objectiveId !== oid || kr.objective.workspaceId !== wid) return true;
+
+        // 2. 同事务内删除 KR
         await tx.keyResult.delete({ where: { id: krid } });
 
-        // 重算父目标进度
+        // 3. 同事务内重算父目标进度
         const allKrs = await tx.keyResult.findMany({
           where: { objectiveId: oid },
           select: { currentValue: true, targetValue: true, weight: true },
@@ -161,9 +170,18 @@ async function deleteObjectivesKeyResultsByOidByKrid(
           where: { id: oid },
           data: { progress: computeProgress(allKrs) },
         });
+
+        return false;
       },
       ctx.payload.sub,
     );
+
+    if (notFound) {
+      return NextResponse.json(
+        { code: 404, message: apiMsg(req, "keyResultNotFound"), data: null },
+        { status: 404 },
+      );
+    }
 
     return NextResponse.json({ code: 200, data: null });
   } catch (error) {

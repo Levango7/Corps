@@ -73,7 +73,7 @@ describe("decision execution record access", () => {
     );
     expect(response.status).toBe(200);
     expect(mocks.findMany).toHaveBeenCalledWith({
-      where: { workspaceId: wid, actorId: "user-1" },
+      where: { workspaceId: wid, status: { not: "planning" }, actorId: "user-1" },
       orderBy: { createdAt: "desc" },
       take: 50,
     });
@@ -86,7 +86,7 @@ describe("decision execution record access", () => {
     );
     expect(response.status).toBe(200);
     expect(mocks.findMany).toHaveBeenCalledWith({
-      where: { workspaceId: wid },
+      where: { workspaceId: wid, status: { not: "planning" } },
       orderBy: { createdAt: "desc" },
       take: 50,
     });
@@ -100,7 +100,12 @@ describe("decision execution record access", () => {
     );
     expect(response.status).toBe(404);
     expect(mocks.findFirst).toHaveBeenCalledWith({
-      where: { id: executionId, workspaceId: wid, actorId: "user-1" },
+      where: {
+        id: executionId,
+        workspaceId: wid,
+        status: { not: "planning" },
+        actorId: "user-1",
+      },
     });
   });
 

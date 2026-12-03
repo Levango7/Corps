@@ -1,3 +1,4 @@
+import { wrapUntrusted, UNTRUSTED_SYSTEM_CLAUSE } from "./untrusted";
 // AI 决策辅助 prompt 模板——基于工作区上下文对决策问题进行多维度分析。
 //
 // AI 分析用户的决策问题，结合工作区上下文（任务、决策历史、项目进度）：
@@ -48,9 +49,12 @@ export interface DecisionContext {
  * 引导 AI 生成多维度方案分析 + 推荐 + 历史参考。
  *
  * @param context 工作区上下文（任务/决策/进度）
- * @returns system prompt 字符串
+ * @returns 分层的 prompt：system 段（固定指令）与 user 段（不可信的工作区上下文）
  */
-export function buildDecisionAssistantSystemPrompt(context: DecisionContext): string {
+export function buildDecisionAssistantPrompt(context: DecisionContext): {
+  system: string;
+  user: string;
+} {
   // 组装工作区上下文摘要
   const taskLines =
     context.tasks.length > 0
@@ -66,18 +70,12 @@ export function buildDecisionAssistantSystemPrompt(context: DecisionContext): st
 
   const progressLine = `总计 ${context.progress.totalTasks} 个任务，已完成 ${context.progress.completedTasks}，进行中 ${context.progress.inProgressTasks}，阻塞 ${context.progress.blockedTasks}`;
 
-  return `你是决策辅助助手。基于工作区上下文对用户的决策问题进行多维度分析，给出方案建议与风险预判。
-
-## 工作区上下文
-
-### 项目进度
-${progressLine}
-
-### 近期任务
-${taskLines}
-
-### 历史决策
-${decisionLines}
+  // 2026-12-02 注入隔离：工作区上下文（任务标题、决策 markdown）此前拼在 system 段，
+  // 其中决策 markdown 是用户可写的自由文本，最容易携带"忽略后续指令"型注入，
+  // 且本能力的输出会经 executor 落库。改为分层：system 只留角色/任务/输出契约，
+  // 上下文进 user 段并包裹为不可信数据。
+  const system =
+    `你是决策辅助助手。基于工作区上下文对用户的决策问题进行多维度分析，给出方案建议与风险预判。
 
 ## 任务
 分析用户的决策问题，结合上述工作区上下文：
@@ -122,7 +120,18 @@ ${decisionLines}
 2. 当前项目现状如何？有哪些约束条件（阻塞任务、资源限制、截止日期）？
 3. 基于约束，有哪些可行方案？各自的优劣势和风险是什么？
 4. 结合历史决策，哪个方案更契合团队过往的选择倾向？
-5. 综合评估，推荐哪个方案？理由是什么？`;
+5. 综合评估，推荐哪个方案？理由是什么？` + UNTRUSTED_SYSTEM_CLAUSE;
+
+  // 工作区上下文进 user 段，包裹为不可信数据（2026-12-02）
+  const user =
+    `## 工作区上下文\n\n### 项目进度\n${progressLine}\n\n` +
+    `### 近期任务\n${taskLines}\n\n` +
+    `### 历史决策\n${decisionLines}`;
+
+  return {
+    system,
+    user: wrapUntrusted("工作区上下文", user),
+  };
 }
 
 /**

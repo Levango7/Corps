@@ -1,0 +1,25 @@
+-- ===========================================================================
+-- rls-set-app-password.sql — 设置 corps_app 运行时角色的口令（激活后一步）
+--
+-- 为什么单独拆出来（2026-12-02）：
+--   db/rls-activate.sql 已纯 SQL 化（无 psql 元命令、无 psql 变量），因此可以在
+--   Vercel/Neon 这类没有 entrypoint、也没有 psql 的环境里用
+--   `prisma db execute --file db/rls-activate.sql` 激活 RLS。
+--   但口令是凭据，不该进仓库、更不该进"激活 RLS"这条通道——于是拆成独立一步。
+--
+-- 执行方式（需表属主/超级用户连接）：
+--   psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
+--        -v app_password="$CORPS_APP_PASSWORD" -f db/rls-set-app-password.sql
+--
+-- 无 psql 时（Neon 控制台 / 任何能执行 SQL 的入口）：把下面的占位替换成实际口令，
+-- 执行一次即可；或用一次性本地 psql 容器：
+--   docker run --rm -v "$PWD/db:/db" -e PGPASSWORD="$DATABASE_OWNER_PASSWORD" postgres:18 \
+--     psql "postgresql://postgres@host:5432/corps?sslmode=require" -v ON_ERROR_STOP=1 \
+--     -v app_password="$CORPS_APP_PASSWORD" -f /db/rls-set-app-password.sql
+--
+-- 幂等：可重复执行（每次覆盖口令）。
+-- 轮换建议：轮换时先在本文件执行，再更新部署环境变量 CORPS_APP_PASSWORD；
+--           应用侧不需要重启即可让新连接使用新口令（口令校验发生在建连时）。
+-- ===========================================================================
+
+ALTER ROLE corps_app WITH PASSWORD :'app_password';

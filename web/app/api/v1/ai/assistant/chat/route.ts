@@ -88,6 +88,30 @@ async function postAiAssistantChat(req: NextRequest) {
     );
   if (!ctx.ok) return authFailure(ctx, req);
 
+  // 2026-12-02 安全修复：conversationId 由客户端传入，此前**从不校验它属于 wid**，
+  // 而 assistant_messages 既无 workspaceId 列也不在引擎层 RLS 保护范围
+  // （ADR-010 P 类豁免）⇒ 持自己工作区 token 的成员可：
+  //   · 读面——读走他人会话最近 10 条历史（还会被注入 LLM 上下文）；
+  //   · 写面——把自己的消息追加进他人会话（外键只校验存在性，不校验租户）。
+  // 现在先校验会话归属（工作区 + 会话主人），不匹配一律 404 视同不存在。
+  if (body.conversationId) {
+    const conv = await runWithWorkspace(
+      body.wid,
+      (tx) =>
+        tx.assistantConversation.findFirst({
+          where: { id: body.conversationId!, workspaceId: body.wid },
+          select: { id: true, userId: true },
+        }),
+      ctx.payload.sub,
+    );
+    if (!conv || conv.userId !== ctx.payload.sub) {
+      return NextResponse.json(
+        { code: 404, message: apiMsg(req, "conversationNotFound"), data: null },
+        { status: 404 },
+      );
+    }
+  }
+
   try {
     // 6) 查询对话历史（conversationId 存在时取最近 10 条消息作为多轮上下文）
     let history: Array<{ role: "user" | "assistant"; content: string }> = [];

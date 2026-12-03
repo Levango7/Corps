@@ -34,16 +34,22 @@ if [ "${RLS_ACTIVATE}" = "true" ]; then
       # 必须带它。这里先剥掉查询串再交给 psql——DDL 默认打到目标库，无需 schema 参数。
       # 剥串前不改动 DATABASE_OWNER_URL 本身：prisma migrate deploy 仍需要原值。
       OWNER_PSQL_URL="${DATABASE_OWNER_URL%%\?*}"
+      # 2026-12-02：拆成两步。db/rls-activate.sql 已纯 SQL 化（不含 psql 元命令/
+      # 变量），因此它在 serverless 环境也能用 `prisma db execute` 执行——这正是
+      # "生产 RLS 未激活"的根因（Vercel 无 entrypoint）。口令是凭据，单独一步。
+      psql "${OWNER_PSQL_URL}" -v ON_ERROR_STOP=1 \
+        -f /app/db/rls-activate.sql >/dev/null
       psql "${OWNER_PSQL_URL}" -v ON_ERROR_STOP=1 \
         -v app_password="${CORPS_APP_PASSWORD}" \
-        -f /app/db/rls-activate.sql >/dev/null
+        -f /app/db/rls-set-app-password.sql >/dev/null
       echo "[entrypoint] RLS 激活完成"
     else
       # v0.2.0 镜像未装 postgresql-client（Dockerfile 阶段可加；本地/挂载式环境
       # 通常已在 db 容器手动跑过 rls-activate.sql）；若未做会启动失败但不会阻断
       echo "[entrypoint] 警告：镜像内无 psql，跳过 rls-activate.sql（请在 db 容器手动执行" >&2
+      echo "           psql -U postgres -d corps -f db/rls-activate.sql \\" >&2
       echo "           psql -U postgres -d corps -v app_password=\$CORPS_APP_PASSWORD \\" >&2
-      echo "               -f db/rls-activate.sql  # 需 FORCE RLS 提前激活）" >&2
+      echo "               -f db/rls-set-app-password.sql  # 需 FORCE RLS 提前激活）" >&2
     fi
   else
     echo "[entrypoint] 错误：RLS_ACTIVATE=true 需要 DATABASE_OWNER_URL 与 CORPS_APP_PASSWORD" >&2

@@ -12,6 +12,7 @@
  * 来源：阶段 6 · 任务 440
  */
 
+import type { Prisma } from "@prisma/client";
 import { runWithWorkspace } from "./auth";
 import { checkPermission, type PermissionContext } from "./permissions";
 
@@ -82,6 +83,8 @@ export async function checkDocumentPermission(
   wid: string,
   role: string,
   ctx?: PermissionContext,
+  /** 已有 RLS 事务时复用，避免嵌套事务多占连接（调用方须保证 tx 已注入 wid/user GUC） */
+  existingTx?: Prisma.TransactionClient,
 ): Promise<boolean> {
   // 1. owner 短路全权
   if (role === "owner") return true;
@@ -89,91 +92,88 @@ export async function checkDocumentPermission(
   // 2. admin 全权
   if (role === "admin") return true;
 
-  return runWithWorkspace(
-    wid,
-    async (tx) => {
-      // 3. 文档作者 → manage 权限（manage >= 任何 required）
-      const doc = await tx.document.findFirst({
-        where: { id: documentId, workspaceId: wid },
-        select: { authorId: true, folderId: true, spaceId: true },
-      });
-      if (doc?.authorId === userId) {
-        // 作者拥有 manage 权限，manage >= view/comment/edit/manage
-        // 但 share 级别作者不一定拥有（share 是特殊权限）
-        if (requiredPermission !== "share") return true;
-      }
+  const evaluate = async (tx: Prisma.TransactionClient) => {
+    // 3. 文档作者 → manage 权限（manage >= 任何 required）
+    const doc = await tx.document.findFirst({
+      where: { id: documentId, workspaceId: wid },
+      select: { authorId: true, folderId: true, spaceId: true },
+    });
+    if (doc?.authorId === userId) {
+      // 作者拥有 manage 权限，manage >= view/comment/edit/manage
+      // 但 share 级别作者不一定拥有（share 是特殊权限）
+      if (requiredPermission !== "share") return true;
+    }
 
-      // 4. 文档级显式授权（source=explicit）
-      const explicitPerm = await tx.documentPermission.findFirst({
+    // 4. 文档级显式授权（source=explicit）
+    const explicitPerm = await tx.documentPermission.findFirst({
+      where: {
+        documentId,
+        workspaceId: wid,
+        granteeType: "user",
+        granteeId: userId,
+        source: "explicit",
+      },
+      select: { permission: true, expiresAt: true },
+    });
+    if (explicitPerm) {
+      // 检查是否过期
+      if (!explicitPerm.expiresAt || explicitPerm.expiresAt > new Date()) {
+        if (hasPermissionLevel(explicitPerm.permission as PermissionLevel, requiredPermission)) {
+          return true;
+        }
+      }
+    }
+
+    // 4b. 文档级显式授权（granteeType=role，匹配用户角色）
+    if (role === "member" || role === "viewer") {
+      const rolePerm = await tx.documentPermission.findFirst({
         where: {
           documentId,
           workspaceId: wid,
-          granteeType: "user",
-          granteeId: userId,
+          granteeType: "role",
+          granteeId: role,
           source: "explicit",
         },
         select: { permission: true, expiresAt: true },
       });
-      if (explicitPerm) {
-        // 检查是否过期
-        if (!explicitPerm.expiresAt || explicitPerm.expiresAt > new Date()) {
-          if (hasPermissionLevel(explicitPerm.permission as PermissionLevel, requiredPermission)) {
+      if (rolePerm) {
+        if (!rolePerm.expiresAt || rolePerm.expiresAt > new Date()) {
+          if (hasPermissionLevel(rolePerm.permission as PermissionLevel, requiredPermission)) {
             return true;
           }
         }
       }
+    }
 
-      // 4b. 文档级显式授权（granteeType=role，匹配用户角色）
-      if (role === "member" || role === "viewer") {
-        const rolePerm = await tx.documentPermission.findFirst({
-          where: {
-            documentId,
-            workspaceId: wid,
-            granteeType: "role",
-            granteeId: role,
-            source: "explicit",
-          },
-          select: { permission: true, expiresAt: true },
-        });
-        if (rolePerm) {
-          if (!rolePerm.expiresAt || rolePerm.expiresAt > new Date()) {
-            if (hasPermissionLevel(rolePerm.permission as PermissionLevel, requiredPermission)) {
-              return true;
-            }
-          }
-        }
-      }
-
-      // 5. 文件夹继承权限（向上递归）
-      if (doc) {
-        const inheritedPerm = await getInheritedFolderPermissionInternal(
-          tx,
-          doc.folderId,
-          doc.spaceId,
-          userId,
-          wid,
-          role,
-        );
-        if (inheritedPerm) {
-          if (hasPermissionLevel(inheritedPerm as PermissionLevel, requiredPermission)) {
-            return true;
-          }
-        }
-      }
-
-      // 6. 工作区级文档模块权限（RBAC 矩阵）
-      // member/viewer 通过 RBAC 矩阵检查 documents 模块的 read 权限 → 等价于 view
-      if (ctx && (role === "member" || role === "viewer")) {
-        const canRead = await checkPermission(ctx, "documents", "read");
-        if (canRead && requiredPermission === "view") {
+    // 5. 文件夹继承权限（向上递归）
+    if (doc) {
+      const inheritedPerm = await getInheritedFolderPermissionInternal(
+        tx,
+        doc.folderId,
+        doc.spaceId,
+        userId,
+        wid,
+        role,
+      );
+      if (inheritedPerm) {
+        if (hasPermissionLevel(inheritedPerm as PermissionLevel, requiredPermission)) {
           return true;
         }
       }
+    }
 
-      return false;
-    },
-    userId,
-  );
+    // 6. 工作区级文档模块权限（RBAC 矩阵）
+    // member/viewer 通过 RBAC 矩阵检查 documents 模块的 read 权限 → 等价于 view
+    if (ctx && (role === "member" || role === "viewer")) {
+      const canRead = await checkPermission(ctx, "documents", "read");
+      if (canRead && requiredPermission === "view") {
+        return true;
+      }
+    }
+
+    return false;
+  };
+  return existingTx ? evaluate(existingTx) : runWithWorkspace(wid, evaluate, userId);
 }
 
 /**

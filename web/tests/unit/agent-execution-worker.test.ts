@@ -39,7 +39,10 @@ describe("decision execution worker", () => {
   it("原子执行成功后保存真实结果并终态完成", async () => {
     mocks.claim.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
     const stats = await processAgentExecutionBatch(5);
-    expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions);
+    expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions, {
+      executionId: "execution-1",
+      leaseUntil: row.leaseUntil,
+    });
     expect(mocks.complete).toHaveBeenCalledWith(
       "execution-1",
       row.leaseUntil,
@@ -58,5 +61,23 @@ describe("decision execution worker", () => {
     );
     expect(stats).toEqual({ claimed: 1, completed: 0, failed: 1, deadLetter: 1 });
     expect(mocks.complete).not.toHaveBeenCalled();
+  });
+
+  it("终态条件更新落败（租约被接管）不调用 fail，避免重复执行", async () => {
+    mocks.claim.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+    mocks.complete.mockResolvedValue(0);
+    const stats = await processAgentExecutionBatch(1);
+    expect(mocks.complete).toHaveBeenCalledTimes(1);
+    expect(mocks.fail).not.toHaveBeenCalled();
+    expect(stats).toEqual({ claimed: 1, completed: 0, failed: 0, deadLetter: 0 });
+  });
+
+  it("业务已提交但终态回写抛错：重试一次，仍不退回 pending", async () => {
+    mocks.claim.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
+    mocks.complete.mockRejectedValueOnce(new Error("db temporarily down")).mockResolvedValueOnce(1);
+    const stats = await processAgentExecutionBatch(1);
+    expect(mocks.complete).toHaveBeenCalledTimes(2);
+    expect(mocks.fail).not.toHaveBeenCalled();
+    expect(stats).toEqual({ claimed: 1, completed: 1, failed: 0, deadLetter: 0 });
   });
 });

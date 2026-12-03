@@ -46,16 +46,10 @@ interface ActionResult {
 const fieldControl =
   "w-full px-2.5 py-2 border border-[var(--border)] rounded-[var(--radius-md)] bg-[var(--surface)] text-[length:var(--text-sm)] text-[var(--fg)] outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] placeholder:text-[var(--meta)]";
 
-/** OrchestrationPanel Props */
-interface OrchestrationPanelProps {
-  /** 工作区 ID */
-  wid: string;
-}
-
 /**
  * 获取 action 的显示描述（提取关键字段供用户识别操作内容）。
  *
- * 已知限制：updateTaskStatus/createDecision/linkToOkr 显示原始 taskId/keyResultId UUID，
+ * 已知限制：updateTaskStatus/createDecision 显示原始 taskId UUID，
  * 前端无法解析 UUID 为可读名称（需额外 API 查询，权衡后不做）。
  * 用户可结合 reasoning 文本理解操作意图。
  */
@@ -75,26 +69,68 @@ function actionDescription(action: AiAction): string {
       return `${String(action.taskId ?? "?")} → ${String(action.status ?? "?")}`;
     case "createDecision":
       return `task: ${String(action.taskId ?? "?")}`;
-    case "linkToOkr":
-      return `${String(action.taskId ?? "?")} → KR ${String(action.keyResultId ?? "?")}`;
     default:
       return "";
   }
 }
 
-export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
+/** OrchestrationPanel Props */
+interface OrchestrationPanelProps {
+  /** 工作区 ID */
+  wid: string;
+  /**
+   * 决策锚点（可选预选）：AI 写操作必须挂在一条已存在的决策下（2026-12-02）。
+   * 不传时面板会让用户从最近决策里选一条。
+   */
+  decisionId?: string;
+}
+
+/** 决策列表项（GET /workspaces/{wid}/decisions 返回项的最小子集） */
+interface DecisionBrief {
+  id: string;
+  taskTitle: string;
+  createdAt: string;
+}
+
+export default function OrchestrationPanel({
+  wid,
+  decisionId: initialDecisionId,
+}: OrchestrationPanelProps) {
   const t = useTranslations("ai.orchestration");
   const { toast } = useToast();
 
   const [userRequest, setUserRequest] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
   const [plan, setPlan] = useState<OrchestrationPlan | null>(null);
+  /** 服务端持有的方案 ID（2026-12-02）：执行时必须引用它，客户端不再提交动作 */
+  const [planId, setPlanId] = useState<string | null>(null);
+  /** 决策锚点：AI 写操作必须绑定一条已存在的决策 */
+  const [decisionId, setDecisionId] = useState<string>(initialDecisionId ?? "");
+  const [decisions, setDecisions] = useState<DecisionBrief[]>([]);
   const [selectedIndices, setSelectedIndices] = useState<Set<number>>(new Set());
   const [executing, setExecuting] = useState(false);
   // results 映射: 全集 plan.actions 索引 → 执行结果。
   // 用 Map 而非数组，避免选中子集时索引错位（P0-1 修复）。
   const [results, setResults] = useState<Map<number, ActionResult> | null>(null);
   const [error, setError] = useState("");
+
+  // 决策列表：AI 写操作必须绑定一条决策，用户需要能选。
+  // 懒加载（首次聚焦下拉时拉取）而不是挂载即拉——避免"进面板就多一次请求"，
+  // 也让"没有决策可选"的工作区不必付出代价。
+  const decisionsLoaded = useRef(false);
+  async function loadDecisions() {
+    if (decisionsLoaded.current) return;
+    decisionsLoaded.current = true;
+    try {
+      const res = await api<{ items: DecisionBrief[] }>(
+        `/api/v1/workspaces/${wid}/decisions?limit=20`,
+      );
+      setDecisions(res?.items ?? []);
+    } catch {
+      // 决策加载失败不阻断面板——若方案只含 createDecision，未绑定决策也能执行
+      setDecisions([]);
+    }
+  }
 
   // AbortController：组件卸载时中止进行中的请求
   // 来源：经验 2026-09-12-abortcontroller-timeout-cleartimeout-finally-block
@@ -115,18 +151,23 @@ export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
     setAnalyzing(true);
     setError("");
     setPlan(null);
+    setPlanId(null);
     setResults(null);
     try {
-      const result = await api<OrchestrationPlan>("/api/v1/ai/orchestrate", {
+      // 决策锚点：含写操作的方案必须绑定一条决策（服务端会校验，缺则拒绝执行）
+      const result = await api<OrchestrationPlan & { planId: string }>("/api/v1/ai/orchestrate", {
         method: "POST",
         body: JSON.stringify({
           wid,
           userRequest: userRequest.trim() || undefined,
+          decisionId: decisionId || undefined,
         }),
         signal: ac.signal,
       });
       if (ac.signal.aborted) return;
       setPlan(result);
+      // 服务端持有的方案 ID——执行时引用它，客户端不再提交动作（2026-12-02）
+      setPlanId(result.planId);
       // 默认全选所有 action
       setSelectedIndices(new Set(result.actions.map((_, i) => i)));
     } catch (e) {
@@ -150,11 +191,10 @@ export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
 
   /** 执行选中的操作 */
   async function executeSelected() {
-    if (executing || !plan) return;
-    // 选中 action 的全集索引，按升序排列——用于建立"全集索引 → results 数组索引"映射
+    if (executing || !plan || !planId) return;
+    // 选中 action 的全集索引，按升序排列——服务端据此在自己的方案副本上取子集
     const selectedIndexArray = Array.from(selectedIndices).sort((a, b) => a - b);
-    const selectedActions = selectedIndexArray.map((i) => plan.actions[i]);
-    if (selectedActions.length === 0) return;
+    if (selectedIndexArray.length === 0) return;
 
     abortRef.current?.abort();
     const ac = new AbortController();
@@ -163,11 +203,12 @@ export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
     setError("");
     setResults(null);
     try {
+      // 2026-12-02：只提交 planId + 选中下标。动作由服务端持有，客户端改不了。
       const data = await api<{ success: boolean; results: ActionResult[] }>(
         "/api/v1/ai/orchestrate",
         {
           method: "PATCH",
-          body: JSON.stringify({ wid, actions: selectedActions }),
+          body: JSON.stringify({ wid, planId, selectedIndices: selectedIndexArray }),
           signal: ac.signal,
         },
       );
@@ -183,6 +224,7 @@ export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
         toast("success", t("success"));
         // 执行成功后清空方案——执行后上下文已变化，旧方案可能不再适用（P1-6）
         setPlan(null);
+        setPlanId(null);
         setSelectedIndices(new Set());
         setResults(null);
       } else {
@@ -254,6 +296,31 @@ export default function OrchestrationPanel({ wid }: OrchestrationPanelProps) {
             disabled={analyzing || executing}
             className={fieldControl}
           />
+        </div>
+
+        {/* 决策锚点选择（2026-12-02）：AI 写操作必须挂在一条已存在的决策下 */}
+        <div>
+          <label
+            className="block text-[length:var(--text-sm)] font-[weight:var(--weight-medium)] text-[var(--fg)] mb-1.5"
+            htmlFor="orchestration-decision"
+          >
+            {t("decision")}
+          </label>
+          <select
+            id="orchestration-decision"
+            value={decisionId}
+            onFocus={() => void loadDecisions()}
+            onChange={(e) => setDecisionId(e.target.value)}
+            disabled={analyzing || executing}
+            className={fieldControl}
+          >
+            <option value="">{t("decisionPlaceholder")}</option>
+            {decisions.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.taskTitle} · {String(d.createdAt).slice(0, 10)}
+              </option>
+            ))}
+          </select>
         </div>
 
         {/* 错误态 */}

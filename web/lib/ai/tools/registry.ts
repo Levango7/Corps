@@ -44,6 +44,11 @@ export interface ToolContext {
   userId: string;
   /** Prisma 事务客户端（已注入 RLS GUC） */
   tx: Prisma.TransactionClient;
+  /**
+   * 决策锚点（2026-12-02）：写类工具必须携带一条已存在的决策 id。
+   * 只读工具忽略此字段。
+   */
+  decisionId?: string | null;
 }
 
 /** 工具执行结果：返回给 AI 供参考，不自动执行有副作用的操作 */

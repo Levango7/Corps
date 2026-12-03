@@ -351,7 +351,9 @@ if ! health_poll "${_probe_url}" "${CORPS_HEALTH_TIMEOUT}"; then
   log_error "恢复后健康检查未通过"
   log_error "最可能原因：RLS 未激活。手动执行："
   log_error "  docker compose ... exec -i db psql -U ${POSTGRES_USER:-postgres} -d ${PROD_DB} \\"
-  log_error "    -v app_password=\"\$CORPS_APP_PASSWORD\" -f db/rls-activate.sql"
+  log_error "    -f db/rls-activate.sql"
+  log_error "  docker compose ... exec -i db psql -U ${POSTGRES_USER:-postgres} -d ${PROD_DB} \\"
+  log_error "    -v app_password=\"\$CORPS_APP_PASSWORD\" -f db/rls-set-app-password.sql"
   exit 1
 fi
 

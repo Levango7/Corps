@@ -2855,7 +2855,11 @@
       "reasoning": "Reasoning",
       "actions": "Suggested Actions",
       "confirm": "Confirm",
-      "cancel": "Cancel"
+      "cancel": "Cancel",
+      "decision": "Decision anchor (required)",
+      "decisionPlaceholder": "Pick the decision this AI write is based on",
+      "decisionRequired": "Select a decision first",
+      "decisionLoadFailed": "Failed to load decisions"
     },
     "aiAgent": {
       "title": "Multi-Agent Collaboration",

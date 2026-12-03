@@ -31,6 +31,11 @@ export interface ExecutionSourceRef {
 export interface ExecutionSourceBundle {
   refs: ExecutionSourceRef[];
   prompt: string;
+  /**
+   * 已截断的材料正文（与送模型的 included 片段一致），只在内存中使用：
+   * 供确定性“任务/通知不得复制材料原文”护栏比对，不落库。
+   */
+  privateContents: string[];
 }
 
 export class ExecutionSourceError extends Error {
@@ -142,10 +147,12 @@ async function loadDocumentSource(
   role: string,
   input: ExecutionSourceInput,
 ): Promise<LoadedSource> {
+  // 文档读取与权限判定复用同一个 RLS 事务：避免在已开启的事务里再开一个
+  // 交互式事务（serverless/小连接池下会多占一条连接，增加 P2028 超时风险）。
   const doc = await runWithWorkspace(
     wid,
-    (tx) =>
-      tx.document.findFirst({
+    async (tx) => {
+      const found = await tx.document.findFirst({
         where: { id: input.id, workspaceId: wid, deletedAt: null },
         select: {
           id: true,
@@ -157,17 +164,24 @@ async function loadDocumentSource(
           authorId: true,
           updatedAt: true,
         },
-      }),
+      });
+      if (!found) return null;
+
+      const privileged = role === "owner" || role === "admin";
+      const directlyAllowed =
+        privileged || found.authorId === userId || found.visibility === "workspace";
+      if (
+        !directlyAllowed &&
+        !(await checkDocumentPermission(userId, found.id, "view", wid, role, undefined, tx))
+      ) {
+        // 不区分“无权限”与“不存在”，避免借执行接口探测私有文档。
+        return null;
+      }
+      return found;
+    },
     userId,
   );
   if (!doc) throw new ExecutionSourceError();
-
-  const privileged = role === "owner" || role === "admin";
-  const directlyAllowed = privileged || doc.authorId === userId || doc.visibility === "workspace";
-  if (!directlyAllowed && !(await checkDocumentPermission(userId, doc.id, "view", wid, role))) {
-    // 不区分“无权限”与“不存在”，避免借执行接口探测私有文档。
-    throw new ExecutionSourceError();
-  }
 
   const published = doc.publishedMarkdown?.trim() ? doc.publishedMarkdown : null;
   return {
@@ -199,7 +213,7 @@ export async function loadExecutionSources(
   for (const input of inputs) {
     unique.set(`${input.type}:${input.id}`, input);
   }
-  if (unique.size === 0) return { refs: [], prompt: "" };
+  if (unique.size === 0) return { refs: [], prompt: "", privateContents: [] };
   if (unique.size > EXECUTION_MAX_SOURCES) {
     throw new ExecutionSourceError("too many selected materials");
   }
@@ -217,6 +231,7 @@ export async function loadExecutionSources(
 
   const refs: ExecutionSourceRef[] = [];
   const blocks: string[] = [];
+  const privateContents: string[] = [];
   let remaining = EXECUTION_MAX_SOURCE_CHARS;
 
   for (const [index, source] of loaded.entries()) {
@@ -242,6 +257,7 @@ export async function loadExecutionSources(
     const truncation = truncated
       ? `\n（材料已截断，仅提供前 ${includedCodepoints.length}/${codepoints.length} 个字符）`
       : "";
+    if (included) privateContents.push(included);
     blocks.push(
       `### [S${index + 1}] ${SOURCE_LABELS[source.type]}：${safeInline(source.title)}` +
         `\n更新时间：${source.updatedAt.toISOString()}${truncation}\n${included || "（空白材料）"}`,
@@ -255,7 +271,7 @@ export async function loadExecutionSources(
     ...blocks,
   ].join("\n\n");
 
-  return { refs, prompt };
+  return { refs, prompt, privateContents };
 }
 
 function citationIndices(text: string): number[] {

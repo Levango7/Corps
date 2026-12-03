@@ -19,6 +19,7 @@ import { getUserId, unauthorizedResponse } from "@/lib/ai/shared";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { requirePermission } from "@/lib/permissions";
+import { resolveDecisionAnchor } from "@/lib/ai/decision-binding";
 import { apiMsg } from "@/lib/api-messages";
 import { toolRegistry } from "@/lib/ai/tools/registry";
 // 触发内置工具自注册
@@ -30,6 +31,11 @@ const schema = z.object({
   toolName: z.string().min(1).max(100),
   args: z.record(z.string(), z.unknown()).default({}),
   workspaceId: z.string().uuid(),
+  /**
+   * 决策锚点（2026-12-02）：写类工具（create_task）必填——AI 写操作必须挂在一条
+   * 已存在的决策下。只读工具忽略此字段。
+   */
+  decisionId: z.string().uuid().optional(),
 });
 
 async function postAiToolsExecute(req: NextRequest) {
@@ -96,6 +102,34 @@ async function postAiToolsExecute(req: NextRequest) {
   if (need) {
     const denied = await requirePermission(ctx, need.module, need.action, req);
     if (denied) return denied;
+    // 6.5) 决策锚点闸口：写类工具必须携带一条**属于本工作区**的决策
+    //      （无引用的 AI 写入被拒；引用他租户的决策同样是越权）。
+    //      归属在这里就判掉（而不是留给工具内部），这样调用方拿到的是明确的
+    //      403 而不是 200 + result.success=false ——后者容易被当成"执行成功"。
+    if (!body.decisionId) {
+      return NextResponse.json(
+        { code: 403, message: apiMsg(req, "aiWriteRequiresDecision"), data: null },
+        { status: 403 },
+      );
+    }
+    const anchor = await runWithWorkspace(
+      body.workspaceId,
+      (tx) => resolveDecisionAnchor(body.workspaceId, body.decisionId, tx),
+      ctx.payload.sub,
+    );
+    if (!anchor.ok) {
+      return NextResponse.json(
+        {
+          code: 403,
+          message: apiMsg(
+            req,
+            anchor.code === "missing" ? "aiWriteRequiresDecision" : "aiDecisionInvalid",
+          ),
+          data: null,
+        },
+        { status: 403 },
+      );
+    }
   }
 
   // 7) 在 RLS 事务内执行工具
@@ -106,6 +140,7 @@ async function postAiToolsExecute(req: NextRequest) {
         toolRegistry.execute(body.toolName, body.args, {
           workspaceId: body.workspaceId,
           userId: ctx.payload.sub,
+          decisionId: body.decisionId ?? null,
           tx,
         }),
       ctx.payload.sub,
