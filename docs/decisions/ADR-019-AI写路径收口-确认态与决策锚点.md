@@ -100,6 +100,15 @@
 - **orchestrate PATCH 改 strict 执行**：`executeOrchestration` 改用 `executeAiActionsStrict`，
   任一动作失败即抛错并整笔回滚；不再出现"部分任务/文档已落库、方案却被标 rejected 且不可重试"
   的中间态。失败回退 `proposed`，由用户重新确认。
+- **区分执行阶段与登记阶段（C1）**：执行器返回即代表业务事务已提交。此后终态回写失败不能把
+  方案退回 `proposed`（worker 也不能把执行退回 `pending`），否则重试会重复建任务/文档/通知。
+  现在以 `executed` 标记区分：执行阶段失败才回退；登记阶段失败先重试一次条件回写，仍失败则
+  保持 `executing` / `processing` 并返回“可能已执行、勿重试”，等待人工核对。worker 的
+  `completeAgentExecution` 返回 0（租约被接管）时不再计成功、也不调用 `failAgentExecution`。
+- **确认子集语义**：`selectedIndices` 缺省才执行全部服务端动作；显式空数组返回 400，
+  不再把“用户什么都没选”解释成“全选”。
+- **createTask 指派校验**：`assigneeId` 必须是当前工作区成员（与 notify / createDocument.authorId
+  同口径），防止通用写路径把任务指派给其它租户的用户。
 - **knowledge/extract 源级授权**（存量缺口，非本竖切引入）：文档源复用
   `checkDocumentPermission`（与执行材料同一判据），聊天源先校验 `conversation_members` 成员；
   无权限与不存在统一返回 null，避免借 sourceId 读取同工作区私有文档/私聊。
@@ -109,8 +118,12 @@
 - **残余边界**：prompt 隔离仍是提示词层约束，不是确定性内容检查；`wrapUntrusted` 已转义
   内容自带的区块边界标记（防止提前闭合），但不能阻止模型被其它精心构造的措辞影响。
   集成测试在属主连接下运行，RLS 断言有限；hardened CI 腿才真正以 `corps_app` 验证引擎层策略。
-  key_results 迁移在业务表上 `ADD COLUMN + UPDATE + SET NOT NULL` 会持 ACCESS EXCLUSIVE 锁，
-  大表需按维护窗口执行。
+  `executing` 方案在进程崩溃/登记持续失败时会停在该状态，需要人工核对后处理；租约校验是
+  事务内一次性读，极端接管窗口仍有理论双执行可能。`key_results.workspace_id` 与
+  `objectives.workspace_id` 尚未加复合外键；`knowledge/extract` 的文档权限检查会再开一个
+  短事务，小连接池下多占一条连接；`rls-activate.sql` 必须在 `migrate deploy` 之后执行
+  （新增表先建后激活）。`key_results` 迁移在业务表上 `ADD COLUMN + UPDATE + SET NOT NULL`
+  会持 ACCESS EXCLUSIVE 锁，大表需按维护窗口执行。
 
 ## 后果
 

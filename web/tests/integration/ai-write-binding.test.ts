@@ -179,6 +179,62 @@ describe("AI 写路径 ①：服务端确认态（客户端提交的动作不被
     });
     expect(res.status).toBe(404);
   });
+
+  it("selectedIndices 显式传空数组 → 400，且方案不进入执行", async () => {
+    if (!prisma) throw new Error("Prisma 未初始化");
+    const planId = await seedPlan({
+      wid: ctx.wid,
+      userId: ctx.userId,
+      decisionId: ctx.decisionId,
+    });
+    const res = await patchOrchestrate(ctx.token, {
+      wid: ctx.wid,
+      planId,
+      selectedIndices: [],
+    });
+    expect(res.status).toBe(400);
+    const plan = await prisma.aiExecutionPlan.findUnique({
+      where: { id: planId },
+      select: { status: true },
+    });
+    expect(plan?.status).toBe("proposed");
+  });
+
+  it("strict 执行失败整笔回滚：方案回 proposed，文档/任务都不落库", async () => {
+    if (!prisma) throw new Error("Prisma 未初始化");
+    const planId = await seedPlan({
+      wid: ctx.wid,
+      userId: ctx.userId,
+      decisionId: ctx.decisionId,
+      actions: [
+        { type: "createDocument", title: "回滚文档", markdown: "# 不应落库" },
+        {
+          type: "createTask",
+          title: "回滚任务",
+          description: "",
+          priority: "medium",
+          // 非本工作区成员：assignee 校验在第二个动作失败 ⇒ 第一笔文档也必须回滚
+          assigneeId: "00000000-0000-4000-8000-000000000000",
+        },
+      ],
+    });
+    const res = await patchOrchestrate(ctx.token, { wid: ctx.wid, planId });
+    expect(res.status).toBe(500);
+    const [plan, doc, task] = await Promise.all([
+      prisma.aiExecutionPlan.findUnique({ where: { id: planId }, select: { status: true } }),
+      prisma.document.findFirst({
+        where: { workspaceId: ctx.wid, title: "回滚文档" },
+        select: { id: true },
+      }),
+      prisma.task.findFirst({
+        where: { workspaceId: ctx.wid, title: "回滚任务" },
+        select: { id: true },
+      }),
+    ]);
+    expect(plan?.status).toBe("proposed");
+    expect(doc).toBeNull();
+    expect(task).toBeNull();
+  });
 });
 
 describe("AI 写路径 ②：决策锚点强制绑定", () => {

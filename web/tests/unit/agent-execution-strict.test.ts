@@ -12,7 +12,7 @@ vi.mock("@/lib/auth", () => ({ runWithWorkspace: mocks.runWithWorkspace }));
 
 import { executeAiActionsStrict } from "@/lib/ai/executor";
 
-const LEASE = new Date("2026-01-01T00:00:00Z");
+const LEASE = new Date(Date.now() + 60_000);
 
 describe("strict decision executor", () => {
   beforeEach(() => {

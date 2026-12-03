@@ -132,6 +132,9 @@ async function ensureWriteAnchor(
   binding: AiWriteBinding | undefined,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (binding && "executionId" in binding) {
+    if (binding.leaseUntil.getTime() <= Date.now()) {
+      return { ok: false, error: "执行租约已过期，拒绝继续写入" };
+    }
     const execution = await tx.agentExecution.findFirst({
       where: {
         id: binding.executionId,
@@ -293,6 +296,17 @@ async function executeAction(
         const d = new Date(action.dueDate);
         if (isNaN(d.getTime())) {
           return { success: false, error: `无效的截止日期: ${action.dueDate}` };
+        }
+      }
+      // 指派对象必须是当前工作区成员：FK 只校验 users.id，不校验租户归属。
+      // 与 notify / createDocument.authorId 保持同一纵深防御口径。
+      if (action.assigneeId) {
+        const assignee = await tx.member.findFirst({
+          where: { workspaceId: wid, userId: action.assigneeId },
+          select: { userId: true },
+        });
+        if (!assignee) {
+          return { success: false, error: "指派对象不属于当前工作区" };
         }
       }
       // workspaceId / createdBy 由引擎强制设置，不接受外部传入（防越权写其他工作区）

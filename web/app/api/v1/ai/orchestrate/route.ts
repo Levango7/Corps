@@ -373,7 +373,14 @@ async function patchAiOrchestrate(req: NextRequest) {
     );
   }
   let actions = storedActions;
-  if (body.selectedIndices && body.selectedIndices.length > 0) {
+  // 缺省 = 全选；显式传空数组 = 用户什么都没确认，必须拒绝而不是“全选”。
+  if (body.selectedIndices !== undefined) {
+    if (body.selectedIndices.length === 0) {
+      return NextResponse.json(
+        { code: 400, message: apiMsg(req, "validationFailed"), data: null },
+        { status: 400 },
+      );
+    }
     const indices = [...new Set(body.selectedIndices)].sort((a, b) => a - b);
     const outOfRange = indices.filter((i) => i >= storedActions.length);
     if (outOfRange.length > 0) {
@@ -448,8 +455,12 @@ async function patchAiOrchestrate(req: NextRequest) {
   }
 
   // 11) 执行（RLS 事务内原子执行，任一失败全部回滚）
+  // executed 标记业务写入是否已提交：它决定 catch 里能否安全把方案退回 proposed。
+  // 业务已提交但终态回写失败时**不能**退回可重试态，否则重试会重复建任务/文档/通知。
+  let executed = false;
+  let results: AiActionResult[] | null = null;
   try {
-    const results = await withUsageTracking(
+    results = await withUsageTracking(
       {
         workspaceId: body.wid,
         userId: ctx.payload.sub,
@@ -460,6 +471,8 @@ async function patchAiOrchestrate(req: NextRequest) {
         const res = await executeOrchestration(body.wid, ctx.payload.sub, actions, {
           decisionId: plan.decisionId,
         });
+        // executeOrchestration 的 strict 事务到这里已经提交。
+        executed = true;
         return { result: res };
       },
     );
@@ -470,8 +483,8 @@ async function patchAiOrchestrate(req: NextRequest) {
     await runWithWorkspace(
       body.wid,
       (tx) =>
-        tx.aiExecutionPlan.update({
-          where: { id: plan.id },
+        tx.aiExecutionPlan.updateMany({
+          where: { id: plan.id, status: "executing" },
           data: {
             status: success ? "executed" : "rejected",
             executedAt: new Date(),
@@ -492,7 +505,36 @@ async function patchAiOrchestrate(req: NextRequest) {
     const quotaGuard = aiQuotaExceededResponse(req, error);
     if (quotaGuard) return quotaGuard;
     console.error("[PATCH ai/orchestrate] error:", error);
-    // 执行抛异常 → 事务已回滚（什么都没写），把方案退回 proposed 允许重试
+
+    if (executed) {
+      // 业务写入已提交、但终态登记失败（或 usage 记账抛错）。再试一次条件回写；
+      // 仍失败则保持 executing（不可自动重试），避免重复写入。
+      const recorded = await runWithWorkspace(
+        body.wid,
+        (tx) =>
+          tx.aiExecutionPlan.updateMany({
+            where: { id: plan.id, status: "executing" },
+            data: {
+              status: "executed",
+              executedAt: new Date(),
+              ...(results ? { result: results as unknown as object[] } : {}),
+            },
+          }),
+        ctx.payload.sub,
+      ).catch(() => ({ count: 0 }));
+      if (recorded.count === 1) {
+        return NextResponse.json({
+          code: 200,
+          data: { success: true, results: results ?? [] },
+        });
+      }
+      return NextResponse.json(
+        { code: 500, message: apiMsg(req, "aiPlanExecutionUnknown"), data: null },
+        { status: 500 },
+      );
+    }
+
+    // 执行阶段抛异常 ⇒ strict 事务已回滚（什么都没写），退回 proposed 允许重试。
     await runWithWorkspace(
       body.wid,
       (tx) =>

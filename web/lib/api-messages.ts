@@ -71,6 +71,10 @@ export const API_MESSAGES = {
   },
   aiPlanExpired: { zh: "方案已过期，请重新生成", en: "Plan expired; please generate a new one" },
   aiPlanEmpty: { zh: "方案没有可执行的动作", en: "The plan has no executable actions" },
+  aiPlanExecutionUnknown: {
+    zh: "方案可能已执行完成，但结果登记失败；请勿直接重试，先刷新执行记录",
+    en: "The plan may have executed, but recording the result failed. Do not retry; refresh the execution record first.",
+  },
   aiWriteRequiresDecision: {
     zh: "AI 写操作必须绑定一条决策（缺少决策引用）",
     en: "AI writes must be bound to a decision",
