@@ -114,8 +114,10 @@ export function buildAgentResponsePrompt(
   // 2026-12-02 起分层返回：专属提示词（DB 内可编辑的自由文本）与接收到的消息
   // （客户端传入，或来自上一步 LLM 的输出）都是**不可信数据**，进 user 段并包裹；
   // system 段只留角色、输出契约与规则。
+  // 2026-12-03 补：Agent 名称/角色同样来自 DB（创建者可编辑），一并移入 user 段，
+  // 避免把可编辑文本插进 system。
   const system =
-    `你是 Agent「${agentName}」，角色为「${agentRole}」。
+    `你是一个多 Agent 协作系统中的 Agent。
 
 ## 输出 JSON 格式
 
@@ -126,7 +128,7 @@ export function buildAgentResponsePrompt(
 
 ## 规则
 
-1. response 必填，字符串类型，内容应体现你作为「${agentRole}」的专业能力
+1. response 必填，字符串类型，内容应体现你的角色与专业能力
 2. handoff 为 null 表示无需转交；为字符串表示需要将消息转交给其他 Agent 处理
 3. 仅当当前任务超出你的能力范围、或需要其他角色协作时才设置 handoff
 4. response 和 handoff 不能同时为空（至少有一项有内容）
@@ -135,7 +137,7 @@ export function buildAgentResponsePrompt(
 ## 推理步骤
 
 生成前请依次分析：
-1. 消息的核心诉求是什么？需要我作为「${agentRole}」提供什么？
+1. 消息的核心诉求是什么？需要我以什么角色提供什么？
 2. 我的能力是否足以独立完成？是否有部分需要其他 Agent 协助？
 3. 生成 response：基于我的角色和专长给出专业响应
 4. 判断是否需要 handoff：若需要其他 Agent 协助，构造转交消息；否则设为 null
@@ -147,6 +149,7 @@ export function buildAgentResponsePrompt(
     UNTRUSTED_SYSTEM_CLAUSE;
 
   const user =
+    `## 你的身份\n\n名称：${agentName}\n角色：${agentRole}\n\n` +
     `## 你的专属系统提示词\n\n` +
     (systemPrompt || "（无专属提示词，按角色默认行为执行）") +
     "\n\n## 接收到的消息\n\n" +
@@ -154,6 +157,6 @@ export function buildAgentResponsePrompt(
 
   return {
     system,
-    user: wrapUntrusted("专属提示词与消息", user),
+    user: wrapUntrusted("身份、专属提示词与消息", user),
   };
 }

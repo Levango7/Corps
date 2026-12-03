@@ -103,11 +103,12 @@ def analyze(
         "agentExecution.findFirst" not in executor_text
         or 'status: "processing"' not in executor_text
         or "actorId: userId" not in executor_text
+        or "binding.leaseUntil" not in executor_text
     ):
         failures.append(
             (
                 "EXEC_BIND_MISSING",
-                "执行锚点校验未限定 agentExecution 的 workspace/actor/processing 状态",
+                "执行锚点校验未限定 agentExecution 的 workspace/actor/processing/lease",
             )
         )
     m = re.search(r"export async function executeAiActionsStrict\((.*?)\)", executor_text, re.S)
@@ -125,6 +126,8 @@ def analyze(
         failures.append(
             ("EXEC_BIND_MISSING", "execution worker 未把已认领执行行作为锚点传入")
         )
+    if "leaseUntil: row.leaseUntil" not in worker_text:
+        failures.append(("EXEC_BIND_MISSING", "execution worker 未绑定已认领租约"))
 
     # ③ 需要锚点的写动作白名单不得被放宽
     m = re.search(r"AI_WRITE_ACTION_TYPES\s*=\s*\[(.*?)\]", executor_text, re.S)
@@ -180,7 +183,7 @@ export async function executeAiAction(wid: string, userId: string, action: AiAct
   if (requiresDecisionAnchor(action.type)) { ... }
 }
 async function ensureWriteAnchor(tx: Tx, wid: string, userId: string, binding?: AiWriteBinding) {
-  const execution = await tx.agentExecution.findFirst({ where: { id: binding.executionId, workspaceId: wid, actorId: userId, status: "processing" } });
+  const execution = await tx.agentExecution.findFirst({ where: { id: binding.executionId, workspaceId: wid, actorId: userId, status: "processing", leaseUntil: binding.leaseUntil } });
 }
 export async function executeAiActions(wid: string, userId: string, actions: AiAction[], binding?: AiWriteBinding): Promise<AiActionResult[]> {
   return executeAiAction(wid, userId, action, binding);
@@ -189,7 +192,7 @@ export async function executeAiActionsStrict(wid: string, userId: string, action
 export const AI_WRITE_ACTION_TYPES = ["createTask","notify","createDocument","scheduleMeeting","updateTaskStatus","sendAnnouncement"];
 """
     clean_worker = """
-const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, { executionId: row.id });
+const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, { executionId: row.id, leaseUntil: row.leaseUntil });
 """
     clean_route = """
 const patchSchema = z.object({ wid: z.string().uuid(), planId: z.string().uuid().optional() });
@@ -212,7 +215,10 @@ system: "你是助手",
         ("strict 不强制锚点", clean_exec.replace("binding: AiWriteBinding", ""),
          clean_worker, clean_route, clean_files, "EXEC_BIND_MISSING"),
         ("worker 不传执行锚点", clean_exec,
-         clean_worker.replace(", { executionId: row.id }", ""),
+         clean_worker.replace(", { executionId: row.id, leaseUntil: row.leaseUntil }", ""),
+         clean_route, clean_files, "EXEC_BIND_MISSING"),
+        ("worker 不带租约", clean_exec,
+         clean_worker.replace(", leaseUntil: row.leaseUntil", ""),
          clean_route, clean_files, "EXEC_BIND_MISSING"),
         ("白名单放宽一个写动作",
          clean_exec.replace('"sendAnnouncement"', '"sendAnnouncementX"'),

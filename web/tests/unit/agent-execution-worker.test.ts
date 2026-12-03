@@ -41,6 +41,7 @@ describe("decision execution worker", () => {
     const stats = await processAgentExecutionBatch(5);
     expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions, {
       executionId: "execution-1",
+      leaseUntil: row.leaseUntil,
     });
     expect(mocks.complete).toHaveBeenCalledWith(
       "execution-1",

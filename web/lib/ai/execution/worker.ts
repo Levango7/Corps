@@ -30,6 +30,7 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
       // 该路径先建决策文档再建任务，不能要求一条尚不存在的 Decision。
       const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, {
         executionId: row.id,
+        leaseUntil: row.leaseUntil,
       });
       await completeAgentExecution(row.id, row.leaseUntil, {
         actions: results,

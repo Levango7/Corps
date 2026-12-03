@@ -90,6 +90,27 @@
 - 新增集成测试 `web/tests/integration/ai-write-binding.test.ts`（12 例）：确认态、决策锚点、归属、单次执行、过期、跨租户不可见。
 - 新增单测 `web/tests/unit/ai-prompt-isolation.test.ts`：注入隔离的分层断言。
 
+### 5. 接管硬化（2026-12-03）
+
+独立安全审查在接管时补出的边界，均在本批收紧：
+
+- **执行锚点带租约**：`{executionId}` 现在必须同时携带 worker 认领时的 `leaseUntil`，校验条件为
+  `id + workspaceId + actorId + status="processing" + 精确 leaseUntil`。过期后被接管的执行行不能
+  再用旧 worker 的租约继续写，降低"租约过期后双 worker 各执行一次"的风险。
+- **orchestrate PATCH 改 strict 执行**：`executeOrchestration` 改用 `executeAiActionsStrict`，
+  任一动作失败即抛错并整笔回滚；不再出现"部分任务/文档已落库、方案却被标 rejected 且不可重试"
+  的中间态。失败回退 `proposed`，由用户重新确认。
+- **knowledge/extract 源级授权**（存量缺口，非本竖切引入）：文档源复用
+  `checkDocumentPermission`（与执行材料同一判据），聊天源先校验 `conversation_members` 成员；
+  无权限与不存在统一返回 null，避免借 sourceId 读取同工作区私有文档/私聊。
+  更新既有知识节点时 `metadata` 与旧值合并，不再整列覆盖。
+- **Agent 身份不进 system**：`buildAgentResponsePrompt` 的 Agent 名称/角色来自 DB（创建者可编辑），
+  与专属提示词、消息一起移入 user 段并包裹；system 只留固定输出契约与规则。
+- **残余边界**：prompt 隔离仍是提示词层约束，不是确定性内容检查；`wrapUntrusted` 不转义
+  结束标记，模型仍可能被精心构造的内容影响。集成测试在属主连接下运行，RLS 断言有限；
+  hardened CI 腿才真正以 `corps_app` 验证引擎层策略。key_results 迁移在业务表上
+  `ADD COLUMN + UPDATE + SET NOT NULL` 会持 ACCESS EXCLUSIVE 锁，大表需按维护窗口执行。
+
 ## 后果
 
 - **`PATCH /api/v1/ai/orchestrate` 的请求契约变更**（`{wid, actions}` → `{wid, planId, selectedIndices?}`）。前端 `OrchestrationPanel` 同步改造（新增决策下拉 + planId 引用）；旧客户端调用会得 403。

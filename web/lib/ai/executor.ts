@@ -66,10 +66,13 @@ export interface AiDecisionBinding {
  * 认领，方案与产物都在同一行审计链上。这类执行经常先创建决策文档再建任务，此时决策
  * 行尚不存在；若强行要求 Decision 锚点，周决策与通用委托会在 worker 里全部失败。
  *
- * 校验条件：执行行必须属于当前工作区、当前 actor，且处于 `processing`（worker 已认领）。
+ * 校验条件：执行行必须属于当前工作区、当前 actor，处于 `processing`（worker 已认领），
+ * 且 `leaseUntil` 与 worker 持有的租约一致——过期被接管后旧 worker 不得继续写。
  */
 export interface AiExecutionBinding {
   executionId: string;
+  /** worker 认领时写入的租约；不带或过期都会被锚点校验拒绝 */
+  leaseUntil: Date;
 }
 
 /** 写动作的确认态锚点：Decision（对话/工具路径）或 AgentExecution（决策执行 worker）。 */
@@ -135,6 +138,11 @@ async function ensureWriteAnchor(
         workspaceId: wid,
         actorId: userId,
         status: "processing",
+        // 精确租约：过期后被接管的执行行不能用旧 worker 的租约继续写
+        leaseUntil: {
+          gte: binding.leaseUntil,
+          lt: new Date(binding.leaseUntil.getTime() + 1),
+        },
       },
       select: { id: true },
     });

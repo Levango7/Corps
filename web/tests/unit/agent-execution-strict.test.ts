@@ -45,7 +45,7 @@ describe("strict decision executor", () => {
         },
         { type: "notify", userId: "member-1", message: "跟进" },
       ],
-      { executionId: "execution-1" },
+      { executionId: "execution-1", leaseUntil: new Date("2026-01-01T00:00:00Z") },
     );
     expect(results.map((r) => (r.result as { id: string }).id)).toEqual([
       "doc-1",
@@ -69,7 +69,7 @@ describe("strict decision executor", () => {
             dueDate: "not-a-date",
           },
         ],
-        { executionId: "execution-1" },
+        { executionId: "execution-1", leaseUntil: new Date("2026-01-01T00:00:00Z") },
       ),
     ).rejects.toThrow("无效的截止日期");
     expect(mocks.documentCreate).toHaveBeenCalledOnce();

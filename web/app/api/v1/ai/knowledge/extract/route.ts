@@ -33,6 +33,7 @@ import { resolveDecisionAnchor } from "@/lib/ai/decision-binding";
 import { apiMsg } from "@/lib/api-messages";
 import { authFailure } from "@/lib/auth-response";
 import { requirePermission } from "@/lib/permissions";
+import { checkDocumentPermission } from "@/lib/document-permission-check";
 import { withRed } from "@/lib/red-metrics";
 
 const schema = z.object({
@@ -76,15 +77,34 @@ async function fetchSourceContent(
   wid: string,
   sourceType: "document" | "meeting" | "chat" | "task",
   sourceId: string,
+  userId: string,
+  role: string,
   tx: Prisma.TransactionClient,
 ): Promise<string | null> {
   switch (sourceType) {
     case "document": {
       const doc = await tx.document.findFirst({
-        where: { id: sourceId, workspaceId: wid },
-        select: { title: true, markdown: true },
+        where: { id: sourceId, workspaceId: wid, deletedAt: null },
+        select: {
+          title: true,
+          markdown: true,
+          visibility: true,
+          authorId: true,
+        },
       });
       if (!doc) return null;
+      // 2026-12-03 安全修复：workspaceId 只代表同租户，不代表调用者有权读该文档。
+      // 私有文档必须复用与执行材料相同的 checkDocumentPermission；
+      // 无权限与不存在统一返回 null，避免借 sourceId 探测私有文档。
+      const privileged = role === "owner" || role === "admin";
+      const directlyAllowed =
+        privileged || doc.authorId === userId || doc.visibility === "workspace";
+      if (
+        !directlyAllowed &&
+        !(await checkDocumentPermission(userId, sourceId, "view", wid, role))
+      ) {
+        return null;
+      }
       return `# ${doc.title}\n\n${doc.markdown ?? ""}`;
     }
     case "meeting": {
@@ -102,7 +122,14 @@ async function fetchSourceContent(
       return `# ${meeting.title}\n\n${meeting.description ?? ""}`;
     }
     case "chat": {
-      // 聊天记录：读取会话最近 50 条消息拼接
+      // 聊天记录：先校验调用者是会话成员，再读最近 50 条消息。
+      // 2026-12-03 安全修复：此前只按 conversationId+workspaceId 读 message，
+      // 任一有 ai:create 的成员可借 sourceId 读取同工作区私聊内容。
+      const membership = await tx.conversationMember.findFirst({
+        where: { conversationId: sourceId, userId },
+        select: { id: true },
+      });
+      if (!membership) return null;
       const messages = await tx.message.findMany({
         where: { conversationId: sourceId, workspaceId: wid },
         orderBy: { createdAt: "desc" },
@@ -274,7 +301,15 @@ async function postAiKnowledgeExtract(req: NextRequest) {
     // 6.1) 在 RLS 事务内读取源内容
     const sourceContent = await runWithWorkspace(
       body.wid,
-      (tx) => fetchSourceContent(body.wid, body.sourceType, body.sourceId, tx),
+      (tx) =>
+        fetchSourceContent(
+          body.wid,
+          body.sourceType,
+          body.sourceId,
+          ctx.payload.sub,
+          ctx.member.role,
+          tx,
+        ),
       ctx.payload.sub,
     );
 
@@ -351,11 +386,17 @@ async function postAiKnowledgeExtract(req: NextRequest) {
           // 查询是否已存在同 label 节点
           const existing = await tx.knowledgeNode.findFirst({
             where: { workspaceId: body.wid, label: node.label },
-            select: { id: true, type: true, label: true, content: true },
+            select: { id: true, type: true, label: true, content: true, metadata: true },
           });
 
           if (existing) {
-            // 更新已有节点（合并 type/content）
+            // 更新已有节点（合并 type/content）；metadata 与既有值合并，不能整列覆盖。
+            const baseMetadata =
+              existing.metadata &&
+              typeof existing.metadata === "object" &&
+              !Array.isArray(existing.metadata)
+                ? (existing.metadata as Record<string, unknown>)
+                : {};
             const updated = await tx.knowledgeNode.update({
               where: { id: existing.id },
               data: {
@@ -363,8 +404,7 @@ async function postAiKnowledgeExtract(req: NextRequest) {
                 content: node.content,
                 sourceType: body.sourceType,
                 sourceId: body.sourceId,
-                // 决策锚点写进 metadata（与既有 metadata 合并，不覆盖）
-                metadata: { decisionId: body.decisionId },
+                metadata: { ...baseMetadata, decisionId: body.decisionId },
               },
               select: { id: true, type: true, label: true, content: true },
             });

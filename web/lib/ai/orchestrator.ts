@@ -12,7 +12,7 @@ import { withCoT } from "@/lib/ai/deepseek";
 import { callLLM } from "@/lib/ai/llm-call";
 import { buildAiContext, type AiContextScope } from "@/lib/ai/context";
 import {
-  executeAiActions,
+  executeAiActionsStrict,
   type AiAction,
   type AiActionResult,
   type AiDecisionBinding,
@@ -362,9 +362,10 @@ export async function suggestOrchestrationWithUsage(
 }
 
 /**
- * 执行联动方案——委托 executeAiActions 在 RLS 事务内原子执行。
+ * 执行联动方案——委托 executeAiActionsStrict 在 RLS 事务内原子执行。
  *
- * 所有操作在单个事务内顺序执行，任一失败全部回滚（原子性保证）。
+ * 所有操作在单个事务内顺序执行，任一失败即抛错并整体回滚（不允许部分成功后
+ * 把方案标成 rejected——那会留下"写了一半且不可重试"的中间态）。
  * 安全约束（2026-12-02）：
  *   · 调用方（API 路由）必须已经过"服务端持有的方案"校验——本函数**不接受客户端传来的
  *     动作**，动作来自服务端落库的方案；
@@ -373,14 +374,14 @@ export async function suggestOrchestrationWithUsage(
  * @param wid 工作区 ID
  * @param userId 操作发起人 ID
  * @param actions 服务端持有的动作（用户已确认的子集）
- * @param binding 决策锚点
- * @returns 与 actions 等长的结果数组
+ * @param binding 决策锚点（可空：仅当动作全部是 createDecision）
+ * @returns 与 actions 等长的结果数组；任一动作失败抛出并回滚
  */
 export async function executeOrchestration(
   wid: string,
   userId: string,
   actions: AiAction[],
-  binding?: AiDecisionBinding,
+  binding: AiDecisionBinding,
 ): Promise<AiActionResult[]> {
-  return executeAiActions(wid, userId, actions, binding);
+  return executeAiActionsStrict(wid, userId, actions, binding);
 }

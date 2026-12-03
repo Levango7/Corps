@@ -71,11 +71,14 @@ describe("agent-collaboration", () => {
     expect(p.system).not.toContain("无可用 Agent");
   });
 
-  it("响应 prompt 注入角色、专属提示词与消息（分层：角色在 system，专属提示词与消息在 user）", () => {
+  it("响应 prompt 注入角色、专属提示词与消息（分层：身份/提示词/消息全在 user）", () => {
     const p = buildAgentResponsePrompt("CodeAgent", "代码生成", "只写 TypeScript", "写登录表单");
-    expect(p.system.startsWith("你是 Agent「CodeAgent」，角色为「代码生成」。")).toBe(true);
     expect(p.system).toContain('"handoff"');
-    // 专属提示词与消息属不可信数据，进 user 段并包裹
+    // 名称/角色来自 DB、创建者可编辑，也不能进 system
+    expect(p.system).not.toContain("CodeAgent");
+    expect(p.system).not.toContain("代码生成");
+    // 身份、专属提示词与消息属不可信数据，进 user 段并包裹
+    expect(p.user).toContain("## 你的身份\n\n名称：CodeAgent\n角色：代码生成");
     expect(p.user).toContain("## 你的专属系统提示词\n\n只写 TypeScript");
     expect(p.user).toContain("## 接收到的消息\n\n写登录表单");
     expect(p.user).toContain("BEGIN UNTRUSTED DATA");
