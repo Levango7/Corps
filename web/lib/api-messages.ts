@@ -59,6 +59,30 @@ export const API_MESSAGES = {
   widgetNotFound: { zh: "Widget 不存在", en: "Widget not found" },
   toolNotFound: { zh: "工具不存在", en: "Tool not found" },
   timeEntryNotFound: { zh: "工时记录不存在", en: "Time entry not found" },
+  /** AI 执行方案（服务端持有的确认态）相关——2026-12-02 新增 */
+  aiPlanNotFound: { zh: "AI 方案不存在", en: "AI plan not found" },
+  aiPlanNotConfirmed: {
+    zh: "必须引用服务端持有的方案（planId）才能执行；客户端直接提交的动作不被接受",
+    en: "Execute a server-held plan (planId); client-supplied actions are not accepted",
+  },
+  aiPlanAlreadyExecuted: {
+    zh: "方案已被执行或已失效，不能重复执行",
+    en: "This plan was already executed or is no longer valid",
+  },
+  aiPlanExpired: { zh: "方案已过期，请重新生成", en: "Plan expired; please generate a new one" },
+  aiPlanEmpty: { zh: "方案没有可执行的动作", en: "The plan has no executable actions" },
+  aiPlanExecutionUnknown: {
+    zh: "方案可能已执行完成，但结果登记失败；请勿直接重试，先刷新执行记录",
+    en: "The plan may have executed, but recording the result failed. Do not retry; refresh the execution record first.",
+  },
+  aiWriteRequiresDecision: {
+    zh: "AI 写操作必须绑定一条决策（缺少决策引用）",
+    en: "AI writes must be bound to a decision",
+  },
+  aiDecisionInvalid: {
+    zh: "决策不存在或不属于当前工作区",
+    en: "Decision not found in this workspace",
+  },
   timerAlreadyRunning: {
     zh: "已有正在进行的计时，请先停止",
     en: "A timer is already running; please stop it first",

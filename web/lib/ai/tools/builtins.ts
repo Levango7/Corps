@@ -127,6 +127,20 @@ const createTaskTool: ToolDefinition = {
   async execute(args, context) {
     const { tx, workspaceId, userId } = context;
 
+    // ─── 决策锚点闸口（2026-12-02）───
+    // AI 写操作必须绑定一条已存在的决策：否则事后无法回答"这个任务依据哪条决策创建"。
+    // 校验放在工具内（此处有 tx，可同事务查），路由层只做"有没有带"的粗判。
+    if (!context.decisionId) {
+      return { success: false, error: "AI 写操作必须绑定一条决策（缺少 decisionId）" };
+    }
+    const anchorDecision = await tx.decision.findFirst({
+      where: { id: context.decisionId, workspaceId },
+      select: { id: true },
+    });
+    if (!anchorDecision) {
+      return { success: false, error: "决策不存在或不属于当前工作区" };
+    }
+
     // 参数校验
     const title = typeof args.title === "string" ? args.title.trim() : "";
     if (!title) {

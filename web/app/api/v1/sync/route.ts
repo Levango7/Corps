@@ -431,11 +431,17 @@ async function processTaskOp(
 
   if (op.op === "create" || op.op === "update") {
     // 冲突检测：查远程 updatedAt
+    // 2026-12-02 安全修复：原为 findUnique({where:{id}})——只按 id 定位，**不校验目标行
+    // 是否属于 wid**，而 body.workspaceId 只约束"操作声明的租户"。于是持自己工作区 token
+    // 的成员可把他人 task/decision/document 的 id 填进 targetId：
+    //   · 读面——冲突分支把 `remote: {title, markdown}` 回给调用方，泄露他租户正文；
+    //   · 写面——把 createdAt 造为未来时间戳即跳过冲突分支，直接改写他租户行。
+    // 改为按 (id, workspaceId) 定位：跨租户目标一律视同不存在（findFirst 返回 null）。
     const existing = await runWithWorkspace(
       wid,
       (tx) =>
-        tx.task.findUnique({
-          where: { id: op.targetId },
+        tx.task.findFirst({
+          where: { id: op.targetId, workspaceId: wid },
           select: { id: true, updatedAt: true, title: true, status: true },
         }),
       userId,
@@ -495,8 +501,8 @@ async function processTaskOp(
         await runWithWorkspace(
           wid,
           (tx) =>
-            tx.task.update({
-              where: { id: op.targetId },
+            tx.task.updateMany({
+              where: { id: op.targetId, workspaceId: wid },
               data,
             }),
           userId,
@@ -526,11 +532,13 @@ async function processDecisionOp(
   }
 
   if (op.op === "create" || op.op === "update") {
+    // 2026-12-02 安全修复：同 processTaskOp——按 (id, workspaceId) 定位，
+    // 跨租户目标视同不存在，冲突分支不再泄露他租户 markdown。
     const existing = await runWithWorkspace(
       wid,
       (tx) =>
-        tx.decision.findUnique({
-          where: { id: op.targetId },
+        tx.decision.findFirst({
+          where: { id: op.targetId, workspaceId: wid },
           select: { id: true, updatedAt: true, markdown: true, version: true },
         }),
       userId,
@@ -568,8 +576,8 @@ async function processDecisionOp(
         await runWithWorkspace(
           wid,
           (tx) =>
-            tx.decision.update({
-              where: { id: op.targetId },
+            tx.decision.updateMany({
+              where: { id: op.targetId, workspaceId: wid },
               data,
             }),
           userId,
@@ -599,11 +607,13 @@ async function processDocumentOp(
   }
 
   if (op.op === "create" || op.op === "update") {
+    // 2026-12-02 安全修复：同 processTaskOp——按 (id, workspaceId) 定位，
+    // 跨租户目标视同不存在，冲突分支不再泄露他租户文档正文。
     const existing = await runWithWorkspace(
       wid,
       (tx) =>
-        tx.document.findUnique({
-          where: { id: op.targetId },
+        tx.document.findFirst({
+          where: { id: op.targetId, workspaceId: wid },
           select: { id: true, updatedAt: true, title: true, markdown: true },
         }),
       userId,
@@ -642,8 +652,8 @@ async function processDocumentOp(
         await runWithWorkspace(
           wid,
           (tx) =>
-            tx.document.update({
-              where: { id: op.targetId },
+            tx.document.updateMany({
+              where: { id: op.targetId, workspaceId: wid },
               data,
             }),
           userId,

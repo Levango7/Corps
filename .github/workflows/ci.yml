@@ -230,6 +230,21 @@ jobs:
       # 踩过一次——fixture 把 @@map 误写成 @map，四条变异全因同一原因红，看着全绿实则没测。
       - name: Mutation-check the exemption gate itself
         run: python scripts/check_rls_exemptions.py --self-test
+      # 激活通道形态门禁（2026-12-02）：db/rls-activate.sql 必须保持"纯 SQL"，
+      # 否则 serverless 侧（Vercel/Neon，无 entrypoint、无 psql）又打不开激活通道，
+      # 引擎层隔离在生产会长期停在"未激活"。这条门禁同时守口令独立成步与回滚脚本存在。
+      - name: Check RLS activation channel (serverless-executable, password & rollback separated)
+        run: python scripts/check_rls_activation.py
+      - name: Mutation-check the activation-channel gate itself
+        run: python scripts/check_rls_activation.py --self-test
+      # AI 写路径安全约束（2026-12-02）：① executor 的写动作必须走决策锚点校验；
+      # ② orchestrate 的 PATCH 必须引用服务端持有的方案（planId），不接受客户端动作；
+      # ③ AI 路由的 system 段不得承载用户/工作区数据（prompt 注入面）。
+      # 这三条此前都只是"文档里的约定"，任何一条被改回去都没有门禁会响。
+      - name: Check AI write-path binding (decision anchor / server-held plan / prompt isolation)
+        run: python scripts/check_ai_write_binding.py
+      - name: Mutation-check the AI write-binding gate itself
+        run: python scripts/check_ai_write_binding.py --self-test
       - name: Check schema ↔ migration drift (table level, static)
         run: python scripts/check_schema_migration_drift.py
 
@@ -623,14 +638,19 @@ jobs:
           DATABASE_URL: postgresql://postgres:test@localhost:5432/corps_test
       # 幂等应用 RLS 加固（角色/FORCE/策略），与容器 entrypoint 的生产行为一致；
       # runner 自带 psql（与上方 rls-smoke 步骤同一前提）
+      # 2026-12-02：激活与口令拆两步——db/rls-activate.sql 已纯 SQL 化（serverless
+      # 侧改用 `prisma db execute` 执行同一份文件），口令是凭据，单独一步。
       - name: Activate RLS (db/rls-activate.sql)
         working-directory: .
         shell: bash
         run: |
           psql -v ON_ERROR_STOP=1 -q \
             "postgresql://postgres:test@localhost:5432/corps_test" \
-            -v app_password=hardened-ci-app-password \
             -f db/rls-activate.sql
+          psql -v ON_ERROR_STOP=1 -q \
+            "postgresql://postgres:test@localhost:5432/corps_test" \
+            -v app_password=hardened-ci-app-password \
+            -f db/rls-set-app-password.sql
       - name: Start app as corps_app (hardened)
         working-directory: web
         shell: bash

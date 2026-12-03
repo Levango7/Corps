@@ -141,6 +141,9 @@ async function postObjectivesKeyResultsByOid(
         const kr = await tx.keyResult.create({
           data: {
             objectiveId: oid,
+            // 租户键必填（2026-12-02 收编）：key_results 已进入引擎层 RLS 保护范围，
+            // INSERT 策略按 workspace_id 判等，漏填会被策略直接拒绝（fail-closed）。
+            workspaceId: wid,
             title: validated.title,
             targetValue: validated.targetValue,
             currentValue: validated.currentValue ?? 0,

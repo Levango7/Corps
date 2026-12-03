@@ -1,9 +1,21 @@
 -- ===========================================================================
 -- rls-activate.sql — RLS 加固模式一键激活（幂等，可重复执行）
 --
--- 运行方式（entrypoint.sh 在 RLS_ACTIVATE=true 时自动执行）：
---   psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
---        -v app_password="$CORPS_APP_PASSWORD" -f db/rls-activate.sql
+-- 运行方式：
+--   A. 有 psql 的环境（Docker/K8s/本机）：
+--        psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 -f db/rls-activate.sql
+--      口令另设（唯一含凭据的一步）：
+--        psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
+--             -v app_password="$CORPS_APP_PASSWORD" -f db/rls-set-app-password.sql
+--   B. 无 psql 的 serverless 环境（Vercel/Neon 等）：
+--        npx prisma db execute --file db/rls-activate.sql --schema web/prisma/schema.prisma
+--      （DATABASE_URL 须指向表属主/超级用户；口令在 Neon 控制台或一次性本地
+--        psql 中执行 db/rls-set-app-password.sql 设置）
+--
+-- 2026-12-02 纯 SQL 化：本文件此前含 psql 元命令（\gexec）与 psql 变量（:'app_password'），
+-- 只能由 psql 执行——而 Vercel/Neon 的 serverless 部署没有 entrypoint，这正是
+-- "生产 RLS 未激活"的根因（见 docs/DEPLOY-VERCEL.md 与 docs/runbook-rls-activation.md）。
+-- 现在全文件不含任何 psql 元命令/变量，两条通道执行的是同一份 SQL，不存在策略副本。
 --
 -- 内容：
 --   1. corps_app 最小权限运行时角色（NOBYPASSRLS）
@@ -26,18 +38,32 @@
 -- ===========================================================================
 
 -- ─── 1. 运行时角色 ─────────────────────────────────────────────────────────
-SELECT 'CREATE ROLE corps_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
-WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'corps_app')\gexec
-ALTER ROLE corps_app WITH PASSWORD :'app_password';
+-- 口令不在本文件设置（凭据不进仓库、不进执行通道）：角色建好后由
+-- db/rls-set-app-password.sql 单独设置（见文件头）。这样激活通道可以无凭据地
+-- 在任意环境执行（CI / serverless / 一次性运维容器）。
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'corps_app') THEN
+    CREATE ROLE corps_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+  END IF;
+END $$;
 
 -- ─── 2. 授权（含未来表的默认权限）─────────────────────────────────────────
-GRANT USAGE ON SCHEMA public TO corps_app;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO corps_app;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO corps_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO corps_app;
-ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-  GRANT USAGE, SELECT ON SEQUENCES TO corps_app;
+-- 放在角色创建之后（此前是裸 GRANT，角色不存在时整份脚本会在第一句就失败）。
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'corps_app') THEN
+    EXECUTE 'GRANT USAGE ON SCHEMA public TO corps_app';
+    EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO corps_app';
+    EXECUTE 'GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO corps_app';
+    -- 默认权限作用于**执行本脚本的角色**（= 未来跑 migrate deploy 的属主），
+    -- 而非写死 'postgres'：写死 postgres 在 Neon 这类托管环境会直接报
+    -- permission denied（那里没有 postgres 角色），且默认权限本就该跟着
+    -- "谁在建表"走。Docker 场景下执行者正是 postgres，语义不变。
+    EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO corps_app';
+    EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO corps_app';
+  END IF;
+END $$;
 
 -- ─── 3. 启用并 FORCE RLS（FORCE：表属主同样受策略约束）─────────────────────
 -- 身份域（users/sessions/accounts/verifications）有意豁免：Better Auth 托管、无租户键。
@@ -56,12 +82,16 @@ BEGIN
     'ai_agent_messages','ai_agents','ai_conversations','ai_feedback','ai_meeting_action_items',
     'ai_meeting_decisions','ai_meeting_sessions','ai_personalizations','ai_usage_limits',
     'ai_usage_logs','ai_user_behaviors','ai_workflow_templates','ai_analysis_reports',
+    -- AI 执行方案（服务端持有的确认态；建表迁移已带 RLS，此处登记以便全局激活统一覆盖）
+    'ai_execution_plans',
     'ai_voice_commands','announcements','approval_cc_records','approval_delegates',
     'approval_instances','approval_operations','approval_templates','assistant_conversations',
     'calendar_events','contact_groups','contacts','databases','document_comments',
     'document_permissions','document_versions','email_accounts','favorites','file_assets',
     'folder_permissions','folders','forms','form_submissions','knowledge_edges','knowledge_nodes',
     'mails','meeting_minutes','meetings','member_permissions','objectives',
+    -- ADR-010 收编（2026-12-02）：key_results 补 workspace_id 后由 P 类豁免转入引擎层
+    'key_results',
     'permission_audit_logs','project_templates','remote_control_sessions',
     'share_link_permissions','spaces','time_entries','user_dashboard_prefs','whiteboards',
     'wiki_pages','workflows','workflow_executions',
@@ -1290,6 +1320,40 @@ CREATE POLICY p_objectives_update ON objectives FOR UPDATE
   WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 DROP POLICY IF EXISTS p_objectives_delete ON objectives;
 CREATE POLICY p_objectives_delete ON objectives FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+
+-- ── key_results（工作区级；ADR-010 收编 2026-12-02）──
+-- 此前为 P 类豁免：仅靠"同事务内父表 objectives 策略拒绝会整体回滚"兜底，
+-- 生产 RLS 未通电时兜底不成立 ⇒ 跨租户改/删他人关键结果可达。
+-- 补 workspace_id 后按租户谓词直接判定，读写两向都在引擎层拦截。
+DROP POLICY IF EXISTS p_key_results_select ON key_results;
+CREATE POLICY p_key_results_select ON key_results FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_key_results_insert ON key_results;
+CREATE POLICY p_key_results_insert ON key_results FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_key_results_update ON key_results;
+CREATE POLICY p_key_results_update ON key_results FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_key_results_delete ON key_results;
+CREATE POLICY p_key_results_delete ON key_results FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+
+-- ── ai_execution_plans（AI 执行方案：服务端持有的确认态 + 决策锚点）──
+-- 与建表迁移 20261203000000_add_ai_execution_plans 的策略保持一致（激活脚本幂等重建）。
+DROP POLICY IF EXISTS p_ai_execution_plans_select ON ai_execution_plans;
+CREATE POLICY p_ai_execution_plans_select ON ai_execution_plans FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_ai_execution_plans_insert ON ai_execution_plans;
+CREATE POLICY p_ai_execution_plans_insert ON ai_execution_plans FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_ai_execution_plans_update ON ai_execution_plans;
+CREATE POLICY p_ai_execution_plans_update ON ai_execution_plans FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_ai_execution_plans_delete ON ai_execution_plans;
+CREATE POLICY p_ai_execution_plans_delete ON ai_execution_plans FOR DELETE
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 
 -- ── permission_audit_logs ──

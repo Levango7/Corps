@@ -45,6 +45,67 @@ export type AiAction =
       targetAudience?: Prisma.InputJsonValue;
     };
 
+/**
+ * 决策锚点——AI 写操作的强制绑定对象（2026-12-02）。
+ *
+ * 为什么要有：产品承诺是"讨论 → 决策 → 任务"。若 AI 可以不经任何决策直接写业务对象，
+ * 这条承诺在实现层就断了——事后无法回答"这个任务是依据哪条决策创建的"。
+ * 因此：除 createDecision（决策本身正在产生）外，**所有会写业务对象的 AI 动作都必须
+ * 携带一条已存在的决策引用**，否则执行被拒。
+ */
+export interface AiDecisionBinding {
+  /** 决策 ID；缺失时，除 createDecision 外的写动作一律拒绝执行 */
+  decisionId?: string | null;
+}
+
+/**
+ * 决策执行锚点——A1/A2/A3 的服务端持有方案（`agent_executions`）。
+ *
+ * 为什么需要第二种锚点：决策执行 Agent 的确认态不是「某条 Decision」，而是用户发起的
+ * 委托本身——`agent_executions` 记录由发起人创建、只有 pending/processing 会被 worker
+ * 认领，方案与产物都在同一行审计链上。这类执行经常先创建决策文档再建任务，此时决策
+ * 行尚不存在；若强行要求 Decision 锚点，周决策与通用委托会在 worker 里全部失败。
+ *
+ * 校验条件：执行行必须属于当前工作区、当前 actor，处于 `processing`（worker 已认领），
+ * 且 `leaseUntil` 与 worker 持有的租约一致——过期被接管后旧 worker 不得继续写。
+ */
+export interface AiExecutionBinding {
+  executionId: string;
+  /** worker 认领时写入的租约；不带或过期都会被锚点校验拒绝 */
+  leaseUntil: Date;
+}
+
+/** 写动作的确认态锚点：Decision（对话/工具路径）或 AgentExecution（决策执行 worker）。 */
+export type AiWriteBinding = AiDecisionBinding | AiExecutionBinding;
+
+/** 日志里区分两种锚点，避免把执行行误记为决策。 */
+function bindingLabel(binding: AiWriteBinding | undefined): string {
+  if (!binding) return "-";
+  if ("executionId" in binding) return `execution:${binding.executionId}`;
+  return binding.decisionId ?? "-";
+}
+
+/**
+ * 需要决策锚点的动作类型集合。
+ *
+ * createDecision 不在其中：它的产物**就是**决策，决策此刻还不存在，锚点由 action 自带的
+ * taskId 承担（决策挂在那条任务上）。其余动作写的是任务/文档/会议/公告/通知等业务对象，
+ * 必须能回答"依据哪条决策"。
+ */
+export const AI_WRITE_ACTION_TYPES = [
+  "createTask",
+  "notify",
+  "createDocument",
+  "scheduleMeeting",
+  "updateTaskStatus",
+  "sendAnnouncement",
+] as const;
+
+/** 该动作类型是否需要决策锚点 */
+export function requiresDecisionAnchor(actionType: AiAction["type"]): boolean {
+  return actionType !== "createDecision";
+}
+
 /** 执行结果 */
 export interface AiActionResult {
   success: boolean;
@@ -55,6 +116,62 @@ export interface AiActionResult {
 type Tx = Prisma.TransactionClient;
 
 /**
+ * 写动作锚点校验（在同一个 RLS 事务内做，纵深防御不依赖调用方）。
+ *
+ * 两种合法确认态：
+ *   1. `{ decisionId }`：对话/工具路径，必须引用当前工作区内已存在的决策；
+ *   2. `{ executionId }`：决策执行 worker，必须引用当前工作区、当前 actor 且处于
+ *      processing 的 `agent_executions` 行（服务端已持有方案，worker 已认领）。
+ *
+ * 其余情况（缺锚点、跨租户、他人执行行、已结束的执行）一律拒绝。
+ */
+async function ensureWriteAnchor(
+  tx: Tx,
+  wid: string,
+  userId: string,
+  binding: AiWriteBinding | undefined,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (binding && "executionId" in binding) {
+    if (binding.leaseUntil.getTime() <= Date.now()) {
+      return { ok: false, error: "执行租约已过期，拒绝继续写入" };
+    }
+    const execution = await tx.agentExecution.findFirst({
+      where: {
+        id: binding.executionId,
+        workspaceId: wid,
+        actorId: userId,
+        status: "processing",
+        // 精确租约：过期后被接管的执行行不能用旧 worker 的租约继续写
+        leaseUntil: {
+          gte: binding.leaseUntil,
+          lt: new Date(binding.leaseUntil.getTime() + 1),
+        },
+      },
+      select: { id: true },
+    });
+    if (!execution) {
+      return {
+        ok: false,
+        error: "执行计划不存在、不属于当前工作区，或已不在执行态",
+      };
+    }
+    return { ok: true };
+  }
+  const decisionId = binding?.decisionId;
+  if (!decisionId) {
+    return { ok: false, error: "AI 写操作必须绑定一条决策（缺少 decisionId）" };
+  }
+  const decision = await tx.decision.findFirst({
+    where: { id: decisionId, workspaceId: wid },
+    select: { id: true },
+  });
+  if (!decision) {
+    return { ok: false, error: "决策不存在或不属于当前工作区" };
+  }
+  return { ok: true };
+}
+
+/**
  * 在事务中安全执行 AI 建议的操作。
  *
  * 执行前通过 runWithWorkspace 注入 RLS 上下文校验权限，执行后记录审计日志。
@@ -63,16 +180,18 @@ type Tx = Prisma.TransactionClient;
  * @param wid 工作区 ID
  * @param userId 操作发起人 ID（RLS 上下文 + 任务 createdBy）
  * @param action 待执行的操作
+ * @param binding 写锚点（决策 ID 或已认领的执行 ID，AI 写操作必填）
  */
 export async function executeAiAction(
   wid: string,
   userId: string,
   action: AiAction,
+  binding?: AiWriteBinding,
 ): Promise<AiActionResult> {
   try {
     return await runWithWorkspace(
       wid,
-      async (tx) => executeAction(tx, wid, userId, action),
+      async (tx) => executeAction(tx, wid, userId, action, binding),
       userId,
     );
   } catch (error) {
@@ -89,12 +208,14 @@ export async function executeAiAction(
  * @param wid 工作区 ID
  * @param userId 操作发起人 ID
  * @param actions 待执行的操作列表
+ * @param binding 决策锚点（AI 写操作必填）
  * @returns 与 actions 等长的结果数组（成功时各操作结果；回滚时全部失败）
  */
 export async function executeAiActions(
   wid: string,
   userId: string,
   actions: AiAction[],
+  binding?: AiWriteBinding,
 ): Promise<AiActionResult[]> {
   if (actions.length === 0) return [];
   try {
@@ -104,7 +225,7 @@ export async function executeAiActions(
         const results: AiActionResult[] = [];
         for (const action of actions) {
           // executeAction 抛异常会传播出去，使整个事务回滚（原子性保证）
-          const result = await executeAction(tx, wid, userId, action);
+          const result = await executeAction(tx, wid, userId, action, binding);
           results.push(result);
         }
         return results;
@@ -125,6 +246,7 @@ export async function executeAiActionsStrict(
   wid: string,
   userId: string,
   actions: AiAction[],
+  binding: AiWriteBinding,
 ): Promise<AiActionResult[]> {
   if (actions.length === 0) throw new Error("empty execution plan");
   return runWithWorkspace(
@@ -132,7 +254,7 @@ export async function executeAiActionsStrict(
     async (tx) => {
       const results: AiActionResult[] = [];
       for (const action of actions) {
-        const result = await executeAction(tx, wid, userId, action);
+        const result = await executeAction(tx, wid, userId, action, binding);
         if (!result.success) throw new Error(result.error ?? "execution action failed");
         results.push(result);
       }
@@ -148,7 +270,20 @@ async function executeAction(
   wid: string,
   userId: string,
   action: AiAction,
+  binding?: AiWriteBinding,
 ): Promise<AiActionResult> {
+  // 决策/执行锚点闸口（2026-12-02）：会写业务对象的动作必须挂在一条已存在的决策，
+  // 或一条 worker 已认领的 agent_execution 下。
+  // createDecision 豁免（决策正在产生，锚点由 taskId 承担）。
+  if (requiresDecisionAnchor(action.type)) {
+    const anchor = await ensureWriteAnchor(tx, wid, userId, binding);
+    if (!anchor.ok) {
+      console.warn(
+        `[ai-executor] 拒绝执行：缺少有效写锚点 type=${action.type} anchor=${bindingLabel(binding)} wid=${wid}`,
+      );
+      return { success: false, error: anchor.error };
+    }
+  }
   switch (action.type) {
     case "createTask": {
       // 白名单校验 priority 枚举值，防止非法值写入
@@ -161,6 +296,17 @@ async function executeAction(
         const d = new Date(action.dueDate);
         if (isNaN(d.getTime())) {
           return { success: false, error: `无效的截止日期: ${action.dueDate}` };
+        }
+      }
+      // 指派对象必须是当前工作区成员：FK 只校验 users.id，不校验租户归属。
+      // 与 notify / createDocument.authorId 保持同一纵深防御口径。
+      if (action.assigneeId) {
+        const assignee = await tx.member.findFirst({
+          where: { workspaceId: wid, userId: action.assigneeId },
+          select: { userId: true },
+        });
+        if (!assignee) {
+          return { success: false, error: "指派对象不属于当前工作区" };
         }
       }
       // workspaceId / createdBy 由引擎强制设置，不接受外部传入（防越权写其他工作区）
@@ -176,7 +322,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] createTask: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid}`,
+        `[ai-executor] createTask: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -208,7 +354,9 @@ async function executeAction(
           entityTitle: action.message.slice(0, 255),
         },
       });
-      console.info(`[ai-executor] notify: id=${created.id} to=${action.userId} wid=${wid}`);
+      console.info(
+        `[ai-executor] notify: id=${created.id} to=${action.userId} wid=${wid} anchor=${bindingLabel(binding)}`,
+      );
       return { success: true, result: created };
     }
 
@@ -235,7 +383,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] createDocument: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid}`,
+        `[ai-executor] createDocument: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -278,7 +426,7 @@ async function executeAction(
         validParticipantCount = validIds.length;
       }
       console.info(
-        `[ai-executor] scheduleMeeting: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" participants=${validParticipantCount} by=${userId} wid=${wid}`,
+        `[ai-executor] scheduleMeeting: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" participants=${validParticipantCount} by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -302,7 +450,7 @@ async function executeAction(
         data: { status: action.status },
       });
       console.info(
-        `[ai-executor] updateTaskStatus: id=${action.taskId} status="${action.status}" by=${userId} wid=${wid}`,
+        `[ai-executor] updateTaskStatus: id=${action.taskId} status="${action.status}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: updated };
     }
@@ -352,7 +500,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] sendAnnouncement: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" type="${created.type}" by=${userId} wid=${wid}`,
+        `[ai-executor] sendAnnouncement: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" type="${created.type}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }

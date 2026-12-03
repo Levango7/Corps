@@ -52,6 +52,8 @@ const WID = "ws-or-1";
 
 function planFixture() {
   return {
+    // 服务端持有的方案 ID（2026-12-02）：执行时引用它，客户端不再提交动作
+    planId: "plan-1",
     summary: "建议先建任务再通知",
     reasoning: "基于当前进度滞后与团队负载推断",
     actions: [
@@ -97,7 +99,7 @@ describe("OrchestrationPanel", () => {
 
     expect(mocks.api).toHaveBeenCalledWith("/api/v1/ai/orchestrate", {
       method: "POST",
-      body: JSON.stringify({ wid: WID, userRequest: "看看进度" }),
+      body: JSON.stringify({ wid: WID, userRequest: "看看进度", decisionId: undefined }),
       signal: expect.any(AbortSignal),
     });
   });
@@ -122,7 +124,7 @@ describe("OrchestrationPanel", () => {
     expect(fb.getAttribute("data-wid")).toBe(WID);
   });
 
-  it("取消勾选后执行：PATCH body 只含选中的 action（按索引升序）", async () => {
+  it("取消勾选后执行：PATCH body 只含 planId 与选中下标（服务端持有动作，2026-12-02）", async () => {
     mocks.api
       .mockResolvedValueOnce(planFixture())
       .mockResolvedValueOnce({ success: true, results: [] });
@@ -137,7 +139,7 @@ describe("OrchestrationPanel", () => {
     await waitFor(() => expect(mocks.api).toHaveBeenCalledTimes(2));
     expect(mocks.api).toHaveBeenLastCalledWith("/api/v1/ai/orchestrate", {
       method: "PATCH",
-      body: JSON.stringify({ wid: WID, actions: [{ type: "notify", message: "提醒负责人" }] }),
+      body: JSON.stringify({ wid: WID, planId: "plan-1", selectedIndices: [1] }),
       signal: expect.any(AbortSignal),
     });
   });

@@ -244,8 +244,8 @@ async function postAiAgentsCoordinate(req: NextRequest) {
             (model, signal) =>
               generateText({
                 model,
-                system: withCoT(coordinationSystemPrompt, model),
-                prompt: `请分析以上任务并分配给各 Agent，返回 JSON。`,
+                system: withCoT(coordinationSystemPrompt.system, model),
+                prompt: coordinationSystemPrompt.user,
                 abortSignal: signal,
               }),
           );
@@ -274,7 +274,9 @@ async function postAiAgentsCoordinate(req: NextRequest) {
             } satisfies AgentResponse;
           }
 
-          const responseSystemPrompt = buildAgentResponsePrompt(
+          // 2026-12-02：分层——assignment.subtask 可能来自上一步 LLM 的输出，
+          // 按不可信数据处理（进 user 段并包裹）。
+          const responsePromptParts = buildAgentResponsePrompt(
             agent.name,
             agent.role,
             agent.systemPrompt,
@@ -285,8 +287,8 @@ async function postAiAgentsCoordinate(req: NextRequest) {
             const agentResult = await callLLM("agents-coordinate:respond", {}, (model, signal) =>
               generateText({
                 model,
-                system: withCoT(responseSystemPrompt, model),
-                prompt: `请基于你的角色和专长响应以上消息，返回 JSON。`,
+                system: withCoT(responsePromptParts.system, model),
+                prompt: responsePromptParts.user,
                 abortSignal: signal,
               }),
             );

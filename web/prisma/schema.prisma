@@ -144,6 +144,8 @@ model User {
   timeEntries            TimeEntry[]
   createdMeetingMinutes  MeetingMinutes[]     @relation("MeetingMinutesCreator")
   publishedAnnouncements Announcement[]       @relation("AnnouncementPublisher")
+  // AI 执行方案（服务端持有的确认态，2026-12-02）
+  aiExecutionPlans      AiExecutionPlan[]    @relation("AiExecutionPlanUser")
   // 阶段 5：知识库 Wiki 创建 + 日历事件创建
   createdWikiPages      WikiPage[]      @relation("WikiPageCreator")
   createdCalendarEvents CalendarEvent[] @relation("CalendarEventCreator")
@@ -220,6 +222,7 @@ model Workspace {
   deliveryOutbox     DeliveryOutbox[]
   agentExecutions    AgentExecution[]
   agentDecisionLoop  AgentDecisionLoop?
+  aiExecutionPlans   AiExecutionPlan[]
   subscriptions      Subscription?
   analyticsEvents    AnalyticsEvent[]
   labels             Label[]
@@ -256,6 +259,7 @@ model Workspace {
   workflows              Workflow[]
   workflowExecutions     WorkflowExecution[]
   objectives             Objective[]
+  keyResults             KeyResult[]
   contacts               Contact[]
   contactGroups          ContactGroup[]
   projectTemplates       ProjectTemplate[]
@@ -853,6 +857,8 @@ model Decision {
   versions    DecisionVersion[]
   // F1: 决策自动分解的行动项列表
   actionItems DecisionActionItem[]
+  // AI 执行方案（AI 写入挂在哪条决策下，2026-12-02）
+  aiExecutionPlans AiExecutionPlan[] @relation("AiExecutionPlanDecision")
 
   // 任务决策按版本号定位（覆盖索引前缀兼容单 taskId 查询）
   @@index([taskId, version])
@@ -1862,23 +1868,31 @@ model Objective {
 
 /// OKR 关键结果
 model KeyResult {
-  id           String   @id @default(uuid()) @db.Uuid
-  objectiveId  String   @map("objective_id") @db.Uuid
-  title        String   @db.VarChar(200)
-  targetValue  Float    @map("target_value")
-  currentValue Float    @default(0) @map("current_value")
-  unit         String?  @db.VarChar(20)
+  id          String   @id @default(uuid()) @db.Uuid
+  objectiveId String   @map("objective_id") @db.Uuid
+  /// 租户键（2026-12-02 收编）：此前 key_results 无 workspaceId、也不在引擎层 RLS
+  /// 保护范围（ADR-010 P 类豁免），只有"同事务内父表 objectives 的策略拒绝会整体回滚"
+  /// 这一层兜底。生产 RLS 未通电时该兜底不成立，叠加
+  /// objectives/[oid]/key-results/[krid] 路由缺租户归属校验 ⇒ 跨租户改/删他人关键结果
+  /// 可达。现补租户键 + RLS 策略，把这条路径从"依赖父表兜底"升级为"引擎层直接拦截"。
+  workspaceId String   @map("workspace_id") @db.Uuid
+  title       String   @db.VarChar(200)
+  targetValue Float    @map("target_value")
+  currentValue Float   @default(0) @map("current_value")
+  unit        String?  @db.VarChar(20)
   /// 权重
   weight       Float    @default(1)
   ownerId      String?  @map("owner_id") @db.Uuid
   dueDate      DateTime? @map("due_date") @db.Timestamptz
-  createdAt    DateTime @default(now()) @db.Timestamptz @map("created_at")
-  updatedAt    DateTime @updatedAt @db.Timestamptz @map("updated_at")
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
   objective Objective @relation(fields: [objectiveId], references: [id], onDelete: Cascade)
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   owner     User?     @relation("KeyResultOwner", fields: [ownerId], references: [id], onDelete: SetNull)
 
   @@index([objectiveId])
+  @@index([workspaceId])
   @@map("key_results")
 }
 
@@ -2148,6 +2162,48 @@ model AiMessage {
 
   @@index([conversationId, createdAt])
   @@map("ai_messages")
+}
+
+/// AI 执行方案——服务端持有的"用户确认态"（2026-12-02 引入）
+///
+/// 存在理由：此前 POST /api/v1/ai/orchestrate 生成方案后**只把 actions 回给客户端**，
+/// PATCH 再由客户端把 actions 传回来执行 ⇒ "用户确认"这一事实只存在于客户端，
+/// 服务端无法验证，服务端也拿不到"这个方案被提议过"的记录。后果有二：
+///   1. 客户端可提交服务端从未提议过的任意 actions（绕过 AI 建议链，等于开了一个通用写 API）；
+///   2. 无法回答"这批 AI 写入是依据哪条决策做的"——AI 写入与决策记录之间没有可追溯的连接。
+///
+/// 本表把"提议"变成服务端状态：
+///   · status=proposed  —— 方案已生成并落库，等待用户确认（PATCH 即确认动作本身）；
+///   · status=executing —— 已被认领执行（用条件 UPDATE 做单次执行保证，防重放/并发双执行）；
+///   · status=executed  —— 执行完成，result 记录每个动作的结果与目标对象 id；
+///   · status=rejected  —— 执行失败且不可重试；
+///   · status=expired   —— 超过有效期（默认 30 分钟）未确认。
+/// decisionId 为空是合法状态：仅当方案的动作全部是 createDecision 时（决策本身尚未产生）。
+model AiExecutionPlan {
+  id          String   @id @default(uuid()) @db.Uuid
+  workspaceId String   @map("workspace_id") @db.Uuid
+  userId      String   @map("user_id") @db.Uuid
+  /// 决策锚点：AI 写操作必须挂在一条已存在的决策下（无引用的 AI 写入被拒）
+  decisionId  String?  @map("decision_id") @db.Uuid
+  status      String   @default("proposed") @db.VarChar(20) // proposed | executing | executed | rejected | expired
+  /// 服务端持有的动作序列（客户端不可篡改；客户端至多选择执行其中哪些）
+  actions     Json
+  summary     String?  @db.VarChar(200)
+  reasoning   String?  @db.VarChar(1000)
+  /// 执行结果（含各动作的目标对象 id）——审计链：plan → decision → 目标对象
+  result      Json?
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz
+  executedAt  DateTime? @map("executed_at") @db.Timestamptz
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation("AiExecutionPlanUser", fields: [userId], references: [id], onDelete: Cascade)
+  decision  Decision? @relation("AiExecutionPlanDecision", fields: [decisionId], references: [id], onDelete: SetNull)
+
+  @@index([workspaceId, status])
+  @@index([userId, createdAt])
+  @@index([decisionId])
+  @@map("ai_execution_plans")
 }
 
 /// 方向 D：AI 结果反馈循环 — 用户对 AI 输出的点赞/点踩/修正反馈

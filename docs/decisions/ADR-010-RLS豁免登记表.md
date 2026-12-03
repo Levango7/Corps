@@ -75,6 +75,12 @@ CI 的 `rls-coverage` job 同时跑 `--self-test`：五类注入变异各自断�
 
 ## 实施记录（2026-10-01 起，按推荐组合逐项独立提交）
 
+> **读数说明（2026-12-02 更新）**：下文第 1–3 条实施记录里的表数/策略数是当时的读数
+> （受保护 79→81、策略 264→272、基线 20→18）。**当前实际读数为：受保护 88 张、策略 298 条、
+> 豁免基线 17 张**（key_results 收编，见第 4 条）。以
+> `scripts/check_rls_coverage.py` / `check_rls_exemptions.py` 的实跑输出为准，
+> 本文前述数字保留为历史语境。
+
 1. **G3 · 单表试点已实施（`push_tokens`）**——受保护表 79→80、策略 264→268、基线 20→19。四处改动：
    - `db/rls-activate.sql`：增四条用户级策略（SELECT/INSERT/UPDATE/DELETE）。**无 cron 逃生口**——唯一跨用户读路径 `sendPushToUser` 以【目标用户】身份 `withGuc({user_id})` 查库，不存在"以系统身份跨用户读"的时刻；
    - `web/app/api/v1/push/register/route.ts`（upsert / deleteMany）与 `web/lib/push/unified.ts`（findMany）：裸 prisma 直调改为 `withGuc` 注入 `app.user_id`；
@@ -90,3 +96,28 @@ CI 的 `rls-coverage` job 同时跑 `--self-test`：五类注入变异各自断�
    - 残余敞口形态：这 10 张比其余 81 张少一层引擎层网——应用层若有一条漏了 `workspaceId` 过滤的读/写路径，RLS 不会兜住。当前事实是现有写入路径都在父表/主事务内（父表 FORCE RLS 拒绝即整体回滚，这正是"同事务回滚"兜底成立的前提），无"独立事务写子表"或"只改子表"的在用路径；
    - 不补策略的理由：逐张补需从父级反查归属（多一跳）或写派生策略（复杂易错），换来的是纵深防御补一层，而非关闭一个当前可达的越权面；与 G4 不同——那张装 IP/UA 审计且完全无归属键（谁拿到 `corps_app` 凭据就能通读全库），属"最不该裸奔"，已单独收编；
    - 重审触发条件：一旦出现对子表的独立事务写、跨表批量写、或只改子表不改父表的 API，本裁决作废须重审；届时做法即"G4 式反查落列"或"事务内联查父表"。
+4. **P 类 · `key_results` 已收编（2026-12-02）——本裁决的第 3 条被触发，据此重审并收编**：
+   - **触发事实**：第 3 条的"重审触发条件"命中了——`objectives/[oid]/key-results/[krid]` 路由
+     只按 id 取子表行（`findUnique({where:{id:krid}})`），只校验路径一致性
+     （`existing.objectiveId !== oid`），**从不校验父目标属于 wid**；而 `key_results` 无
+     `workspaceId`、不在引擎层保护范围，生产 RLS 未通电时"同事务回滚"兜底不成立
+     ⇒ 跨租户改/删他人关键结果**实测可达**（2026-12-02 用临时 PG 容器 + 应用层集成测试
+     复现：修复前 PATCH/DELETE 返回 200 且 B 的目标进度被改写）。
+   - **收编改动**：
+     - `web/prisma/migrations/20261202000000_add_key_results_workspace_id/`：加 `workspace_id` 列，
+       从父表 `objectives` 回填；**反查不到父行的孤儿行直接 RAISE 让迁移失败**（不静默落 NULL），
+       随后 SET NOT NULL + 索引 + `ON DELETE CASCADE` 外键；
+     - `web/prisma/schema.prisma`：`KeyResult.workspaceId` + `workspace` 关系 + `@@index([workspaceId])`，
+       `Workspace` 补反向关系；
+     - `db/rls-activate.sql`：批量数组登记 + 四条工作区级策略（SELECT/INSERT/UPDATE/DELETE，
+       UPDATE 带 WITH CHECK 防借更新挪动租户）；受保护表 87→88、策略 294→298；
+     - 应用层同步补齐（不依赖引擎层也能挡住）：嵌套路由在事务内校验
+       `kr.objective.workspaceId === wid` 且 `kr.objectiveId === oid`，校验/写入/重算合并进单事务；
+     - `scripts/check_rls_exemptions.py`：基线删 `key_results` 行（18→17，EXEMPT_STALE 反向判红会守住）；
+     - `db/rls-smoke.sh` 增至 10 步（新增 key_results：自可见=1 / 跨租户读=0 / 跨租户 UPDATE=0 行 /
+       跨租户 DELETE=0 行 / 未注入 GUC=0）；
+     - `web/tests/integration/rls-engine.test.ts` 增 key_results 引擎层用例；
+     - `web/tests/integration/cross-tenant-write-isolation.test.ts`（新建）增应用层跨租户写隔离回归，
+       并在**修复前的代码上确认其变红**（PATCH/DELETE 返回 200、sync 泄露他人标题）。
+   - **结论**：P 类剩余 9 张的"已接受残余"维持不变，但**登记表的"可接受"判据收紧为**：
+     "仅当该表不存在任何按 id 单键定位的写路径"才可继续留在 P 类。

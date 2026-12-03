@@ -11,6 +11,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText } from "ai";
 import { z } from "zod";
+import { wrapUntrusted, UNTRUSTED_SYSTEM_CLAUSE } from "@/lib/ai/prompts/untrusted";
 import { requireDefaultModel, withCoT } from "@/lib/ai/deepseek";
 import { callLLM } from "@/lib/ai/llm-call";
 import {
@@ -147,6 +148,9 @@ async function postAiKnowledgeQuery(req: NextRequest) {
             .join("\n\n")
         : "（未检索到相关知识点）";
 
+    // 2026-12-02 注入隔离：检索到的知识点是工作区内容（可被用户写入），
+    // 此前被拼进 system 段 = 升格成指令。改为 system 只留固定指令，
+    // 知识点进 user 段并包裹为不可信数据。
     const systemPrompt = withCoT(
       `你是企业知识图谱问答助手。基于检索到的知识图谱节点回答用户问题。
 
@@ -155,10 +159,7 @@ async function postAiKnowledgeQuery(req: NextRequest) {
 2. 如果知识点不足以回答，明确告知用户并建议补充更多知识来源
 3. 回答用 Markdown 格式，结构清晰
 4. 引用知识点时标注其类型和来源
-5. 中文回答
-
-## 检索到的知识点
-${contextMarkdown}`,
+5. 中文回答` + UNTRUSTED_SYSTEM_CLAUSE,
       requireDefaultModel(),
     );
 
@@ -175,7 +176,10 @@ ${contextMarkdown}`,
           generateText({
             model,
             system: systemPrompt,
-            prompt: body.question,
+            prompt:
+              wrapUntrusted("检索到的知识点", contextMarkdown) +
+              "\n\n## 用户问题\n" +
+              body.question,
             abortSignal: signal,
           }),
         );

@@ -2855,7 +2855,11 @@
       "reasoning": "推理过程",
       "actions": "建议操作",
       "confirm": "确认",
-      "cancel": "取消"
+      "cancel": "取消",
+      "decision": "依据决策（必填）",
+      "decisionPlaceholder": "选择一条决策作为 AI 写入的依据",
+      "decisionRequired": "请先选择一条决策",
+      "decisionLoadFailed": "决策列表加载失败"
     },
     "aiAgent": {
       "title": "多 Agent 协同",
