@@ -11,7 +11,12 @@ import { generateText } from "ai";
 import { withCoT } from "@/lib/ai/deepseek";
 import { callLLM } from "@/lib/ai/llm-call";
 import { buildAiContext, type AiContextScope } from "@/lib/ai/context";
-import { executeAiActions, type AiAction, type AiActionResult, type AiDecisionBinding } from "@/lib/ai/executor";
+import {
+  executeAiActions,
+  type AiAction,
+  type AiActionResult,
+  type AiDecisionBinding,
+} from "@/lib/ai/executor";
 import { runWithWorkspace } from "@/lib/auth";
 import {
   buildDecisionExecutionSystemPrompt,

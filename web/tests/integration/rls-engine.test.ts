@@ -318,9 +318,7 @@ suite("RLS 引擎级冒烟（corps_app 直连，AC-04 引擎断言）", () => {
         `UPDATE key_results SET current_value=9999 WHERE workspace_id='${WB}'`,
       );
       expect(upd).toBe(0);
-      const del = await tx.$executeRawUnsafe(
-        `DELETE FROM key_results WHERE workspace_id='${WB}'`,
-      );
+      const del = await tx.$executeRawUnsafe(`DELETE FROM key_results WHERE workspace_id='${WB}'`);
       expect(del).toBe(0);
     });
 

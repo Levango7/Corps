@@ -74,7 +74,8 @@ export function buildDecisionAssistantPrompt(context: DecisionContext): {
   // 其中决策 markdown 是用户可写的自由文本，最容易携带"忽略后续指令"型注入，
   // 且本能力的输出会经 executor 落库。改为分层：system 只留角色/任务/输出契约，
   // 上下文进 user 段并包裹为不可信数据。
-  const system = `你是决策辅助助手。基于工作区上下文对用户的决策问题进行多维度分析，给出方案建议与风险预判。
+  const system =
+    `你是决策辅助助手。基于工作区上下文对用户的决策问题进行多维度分析，给出方案建议与风险预判。
 
 ## 任务
 分析用户的决策问题，结合上述工作区上下文：
@@ -119,8 +120,7 @@ export function buildDecisionAssistantPrompt(context: DecisionContext): {
 2. 当前项目现状如何？有哪些约束条件（阻塞任务、资源限制、截止日期）？
 3. 基于约束，有哪些可行方案？各自的优劣势和风险是什么？
 4. 结合历史决策，哪个方案更契合团队过往的选择倾向？
-5. 综合评估，推荐哪个方案？理由是什么？` +
-    UNTRUSTED_SYSTEM_CLAUSE;
+5. 综合评估，推荐哪个方案？理由是什么？` + UNTRUSTED_SYSTEM_CLAUSE;
 
   // 工作区上下文进 user 段，包裹为不可信数据（2026-12-02）
   const user =

@@ -70,9 +70,7 @@ async function postAiChat(req: NextRequest) {
     {
       role: "user" as const,
       content:
-        wrapUntrusted("文档正文", body.documentContent) +
-        "\n\n## 用户问题\n" +
-        body.question,
+        wrapUntrusted("文档正文", body.documentContent) + "\n\n## 用户问题\n" + body.question,
     },
   ];
 

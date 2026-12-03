@@ -300,7 +300,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] createTask: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} decision=${bindingLabel(binding)}`,
+        `[ai-executor] createTask: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -332,7 +332,9 @@ async function executeAction(
           entityTitle: action.message.slice(0, 255),
         },
       });
-      console.info(`[ai-executor] notify: id=${created.id} to=${action.userId} wid=${wid} decision=${bindingLabel(binding)}`);
+      console.info(
+        `[ai-executor] notify: id=${created.id} to=${action.userId} wid=${wid} anchor=${bindingLabel(binding)}`,
+      );
       return { success: true, result: created };
     }
 
@@ -359,7 +361,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] createDocument: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} decision=${bindingLabel(binding)}`,
+        `[ai-executor] createDocument: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -402,7 +404,7 @@ async function executeAction(
         validParticipantCount = validIds.length;
       }
       console.info(
-        `[ai-executor] scheduleMeeting: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" participants=${validParticipantCount} by=${userId} wid=${wid} decision=${bindingLabel(binding)}`,
+        `[ai-executor] scheduleMeeting: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" participants=${validParticipantCount} by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }
@@ -426,7 +428,7 @@ async function executeAction(
         data: { status: action.status },
       });
       console.info(
-        `[ai-executor] updateTaskStatus: id=${action.taskId} status="${action.status}" by=${userId} wid=${wid} decision=${bindingLabel(binding)}`,
+        `[ai-executor] updateTaskStatus: id=${action.taskId} status="${action.status}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: updated };
     }
@@ -476,7 +478,7 @@ async function executeAction(
         },
       });
       console.info(
-        `[ai-executor] sendAnnouncement: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" type="${created.type}" by=${userId} wid=${wid} decision=${bindingLabel(binding)}`,
+        `[ai-executor] sendAnnouncement: id=${created.id} title="${created.title.slice(0, 50).replace(/["\n]/g, " ")}" type="${created.type}" by=${userId} wid=${wid} anchor=${bindingLabel(binding)}`,
       );
       return { success: true, result: created };
     }

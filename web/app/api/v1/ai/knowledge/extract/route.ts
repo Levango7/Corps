@@ -259,7 +259,10 @@ async function postAiKnowledgeExtract(req: NextRequest) {
     return NextResponse.json(
       {
         code: 403,
-        message: apiMsg(req, anchor.code === "missing" ? "aiWriteRequiresDecision" : "aiDecisionInvalid"),
+        message: apiMsg(
+          req,
+          anchor.code === "missing" ? "aiWriteRequiresDecision" : "aiDecisionInvalid",
+        ),
         data: null,
       },
       { status: 403 },

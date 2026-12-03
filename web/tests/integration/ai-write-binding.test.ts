@@ -292,7 +292,10 @@ describe("AI 写路径 ③：归属、单次执行与过期", () => {
     });
     const cookies = login.headers.getSetCookie?.() ?? [];
     const token =
-      cookies.find((c) => c.startsWith("access_token="))?.split("=")[1]?.split(";")[0] ?? "";
+      cookies
+        .find((c) => c.startsWith("access_token="))
+        ?.split("=")[1]
+        ?.split(";")[0] ?? "";
 
     const res = await patchOrchestrate(token, { wid: ctx.wid, planId });
     expect(res.status).toBe(403);

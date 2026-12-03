@@ -40,7 +40,8 @@ export function buildAgentCoordinationPrompt(
 
   // 2026-12-02 起分层返回：Agent 名单（DB 内可编辑）与待分配任务（客户端输入）
   // 都是不可信数据，进 user 段并包裹；system 段只留角色、输出契约与规则。
-  const system = `你是多 Agent 协同协调器。分析任务并分配给各 Agent，每个子任务指定一个最合适的 Agent。
+  const system =
+    `你是多 Agent 协同协调器。分析任务并分配给各 Agent，每个子任务指定一个最合适的 Agent。
 
 ## 输出 JSON 格式
 
@@ -75,7 +76,8 @@ export function buildAgentCoordinationPrompt(
 
 ## 输出格式
 
-只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` + UNTRUSTED_SYSTEM_CLAUSE;
+只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` +
+    UNTRUSTED_SYSTEM_CLAUSE;
 
   const user = `## 可用 Agent\n\n${agentLines || "（无可用 Agent）"}\n\n## 待分配任务\n\n${task}`;
 
@@ -112,7 +114,8 @@ export function buildAgentResponsePrompt(
   // 2026-12-02 起分层返回：专属提示词（DB 内可编辑的自由文本）与接收到的消息
   // （客户端传入，或来自上一步 LLM 的输出）都是**不可信数据**，进 user 段并包裹；
   // system 段只留角色、输出契约与规则。
-  const system = `你是 Agent「${agentName}」，角色为「${agentRole}」。
+  const system =
+    `你是 Agent「${agentName}」，角色为「${agentRole}」。
 
 ## 输出 JSON 格式
 
@@ -140,7 +143,8 @@ export function buildAgentResponsePrompt(
 
 ## 输出格式
 
-只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` + UNTRUSTED_SYSTEM_CLAUSE;
+只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` +
+    UNTRUSTED_SYSTEM_CLAUSE;
 
   const user =
     `## 你的专属系统提示词\n\n` +

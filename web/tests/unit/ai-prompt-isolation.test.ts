@@ -84,7 +84,10 @@ describe("decision-assistant：工作区上下文不进 system 段", () => {
 
 describe("agent-collaboration：Agent 提示词与消息按不可信数据处理", () => {
   it("协调器：Agent 列表与任务不进 system 段", () => {
-    const p = buildAgentCoordinationPrompt([{ name: "A", role: "R", capabilities: ["C"] }], INJECTION);
+    const p = buildAgentCoordinationPrompt(
+      [{ name: "A", role: "R", capabilities: ["C"] }],
+      INJECTION,
+    );
     expect(p.system).not.toContain(INJECTION);
     expect(p.user).toContain(INJECTION);
     expect(p.user).toContain("BEGIN UNTRUSTED DATA");
@@ -100,10 +103,7 @@ describe("agent-collaboration：Agent 提示词与消息按不可信数据处理
 
 describe("chat 路由：客户端文档正文不进 system 段", () => {
   it("源码里 system 表达式不含 documentContent 插值", () => {
-    const src = readFileSync(
-      join(WEB_ROOT, "app", "api", "v1", "ai", "chat", "route.ts"),
-      "utf8",
-    );
+    const src = readFileSync(join(WEB_ROOT, "app", "api", "v1", "ai", "chat", "route.ts"), "utf8");
     // 旧的易受攻击写法（正文直接进 system 段）必须消失
     expect(src).not.toContain("文档内容：\n${body.documentContent}");
     // 新写法：正文进 user 段并被包裹

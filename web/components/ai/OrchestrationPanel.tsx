@@ -92,7 +92,10 @@ interface DecisionBrief {
   createdAt: string;
 }
 
-export default function OrchestrationPanel({ wid, decisionId: initialDecisionId }: OrchestrationPanelProps) {
+export default function OrchestrationPanel({
+  wid,
+  decisionId: initialDecisionId,
+}: OrchestrationPanelProps) {
   const t = useTranslations("ai.orchestration");
   const { toast } = useToast();
 
@@ -152,18 +155,15 @@ export default function OrchestrationPanel({ wid, decisionId: initialDecisionId 
     setResults(null);
     try {
       // 决策锚点：含写操作的方案必须绑定一条决策（服务端会校验，缺则拒绝执行）
-      const result = await api<OrchestrationPlan & { planId: string }>(
-        "/api/v1/ai/orchestrate",
-        {
-          method: "POST",
-          body: JSON.stringify({
-            wid,
-            userRequest: userRequest.trim() || undefined,
-            decisionId: decisionId || undefined,
-          }),
-          signal: ac.signal,
-        },
-      );
+      const result = await api<OrchestrationPlan & { planId: string }>("/api/v1/ai/orchestrate", {
+        method: "POST",
+        body: JSON.stringify({
+          wid,
+          userRequest: userRequest.trim() || undefined,
+          decisionId: decisionId || undefined,
+        }),
+        signal: ac.signal,
+      });
       if (ac.signal.aborted) return;
       setPlan(result);
       // 服务端持有的方案 ID——执行时引用它，客户端不再提交动作（2026-12-02）

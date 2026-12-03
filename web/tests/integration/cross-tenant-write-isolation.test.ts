@@ -166,10 +166,12 @@ describe("跨租户写隔离：OKR 关键结果", () => {
     expect([401, 403, 404]).toContain(res.status);
 
     // 实质断言：B 的关键结果没被改
-    const detail = await api(tenantB, "GET", `/workspaces/${tenantB.wid}/objectives/${objectiveBId}`);
-    const kr = digArray(detail.json, "data.keyResults").find(
-      (k) => dig(k, "id") === keyResultBId,
+    const detail = await api(
+      tenantB,
+      "GET",
+      `/workspaces/${tenantB.wid}/objectives/${objectiveBId}`,
     );
+    const kr = digArray(detail.json, "data.keyResults").find((k) => dig(k, "id") === keyResultBId);
     expect(kr, "B 的关键结果应仍可读").toBeTruthy();
     expect(dig(kr, "currentValue"), "B 的关键结果 currentValue 被跨租户篡改").toBe(0);
     expect(dig(kr, "targetValue")).toBe(100);
@@ -183,7 +185,11 @@ describe("跨租户写隔离：OKR 关键结果", () => {
     );
     expect([401, 403, 404]).toContain(res.status);
 
-    const detail = await api(tenantB, "GET", `/workspaces/${tenantB.wid}/objectives/${objectiveBId}`);
+    const detail = await api(
+      tenantB,
+      "GET",
+      `/workspaces/${tenantB.wid}/objectives/${objectiveBId}`,
+    );
     const ids = digArray(detail.json, "data.keyResults").map((k) => dig(k, "id"));
     expect(ids, "B 的关键结果被跨租户删除").toContain(keyResultBId);
   });

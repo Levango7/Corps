@@ -1,5 +1,12 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { BASE, registerUser, inviteMember, authHeader, createTask, createDecision } from "../helpers";
+import {
+  BASE,
+  registerUser,
+  inviteMember,
+  authHeader,
+  createTask,
+  createDecision,
+} from "../helpers";
 
 /**
  * RBAC 权限集成测试
