@@ -2185,7 +2185,7 @@ model AiExecutionPlan {
   userId      String   @map("user_id") @db.Uuid
   /// 决策锚点：AI 写操作必须挂在一条已存在的决策下（无引用的 AI 写入被拒）
   decisionId  String?  @map("decision_id") @db.Uuid
-  status      String   @default("proposed") @db.VarChar(20) // proposed | executing | executed | rejected | expired
+  status      String   @default("proposed") @db.VarChar(20) // proposed | executing | executed | rejected | expired | unknown
   /// 服务端持有的动作序列（客户端不可篡改；客户端至多选择执行其中哪些）
   actions     Json
   summary     String?  @db.VarChar(200)
@@ -2194,7 +2194,9 @@ model AiExecutionPlan {
   result      Json?
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz
   expiresAt   DateTime @map("expires_at") @db.Timestamptz
-  executedAt  DateTime? @map("executed_at") @db.Timestamptz
+  executedAt     DateTime? @map("executed_at") @db.Timestamptz
+  /// 执行租约：超时未回写终态则由 PATCH 标为 unknown（不自动重试，避免重复写入）
+  executingUntil DateTime? @map("executing_until") @db.Timestamptz
 
   workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user      User      @relation("AiExecutionPlanUser", fields: [userId], references: [id], onDelete: Cascade)

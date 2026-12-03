@@ -101,7 +101,7 @@ describe("decision execution API", () => {
     mocks.checkRateLimit.mockResolvedValue(null);
     mocks.runWithAuthOpTx.mockImplementation(async (_tx, _op, fn) => fn(_tx));
     mocks.assertExecutionMembers.mockResolvedValue(undefined);
-    mocks.loadSources.mockResolvedValue({ refs: [], prompt: "" });
+    mocks.loadSources.mockResolvedValue({ refs: [], prompt: "", privateContents: [] });
     mocks.appendEvidence.mockImplementation((markdown: string) => markdown);
     finalizedData = null;
     mocks.findUnique.mockImplementation(async () =>
@@ -348,7 +348,11 @@ describe("decision execution API", () => {
       includedChars: 30,
       truncated: false,
     };
-    mocks.loadSources.mockResolvedValue({ refs: [ref], prompt: "## 委托材料\n[S1] 季度复盘" });
+    mocks.loadSources.mockResolvedValue({
+      refs: [ref],
+      prompt: "## 委托材料\n[S1] 季度复盘",
+      privateContents: ["季度复盘"],
+    });
     mocks.appendEvidence.mockReturnValue("# 决策\n\nS1 依据");
     mocks.withUsageTracking.mockImplementation(async (_params, fn) => (await fn()).result);
     mocks.suggest.mockResolvedValue({
@@ -382,6 +386,51 @@ describe("decision execution API", () => {
     const data = (await response.json()).data;
     expect(data.sources).toEqual([ref]);
     expect(data.plan.actions[0].markdown).toContain("S1 依据");
+  });
+
+  it("任务描述复制材料连续片段时 422，并释放占位", async () => {
+    const ref = {
+      type: "meeting_minutes",
+      id: "00000000-0000-4000-8000-000000000011",
+      title: "季度复盘",
+      revision: "meeting_minutes",
+      updatedAt: "2026-11-30T08:00:00.000Z",
+      contentHash: "b".repeat(64),
+      contentChars: 40,
+      includedChars: 40,
+      truncated: false,
+    };
+    const sourceText = "本季度支付联调发现回调签名校验存在三个边界问题需要下周修复";
+    mocks.loadSources.mockResolvedValue({
+      refs: [ref],
+      prompt: "## 委托材料\n[S1] 季度复盘",
+      privateContents: [sourceText],
+    });
+    mocks.appendEvidence.mockImplementation((markdown: string) => markdown);
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: {
+        summary: "依据复盘形成决策",
+        reasoning: "引用 S1",
+        actions: [
+          { type: "createDocument", title: "季度复盘决策", markdown: "# 决策 [S1]" },
+          {
+            type: "createTask",
+            title: "跟进支付联调",
+            description: sourceText.slice(0, 24),
+            priority: "high",
+            assigneeId: "member-1",
+          },
+        ],
+      },
+      usage: { inputTokens: 100, outputTokens: 50 },
+    });
+
+    const response = await POST(
+      request({ ...body, sources: [{ type: "meeting_minutes", id: ref.id }] }),
+    );
+    expect(response.status).toBe(422);
+    expect(mocks.create).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
   });
 
   it("缺少委托指令时 400，不读取材料也不调用模型", async () => {

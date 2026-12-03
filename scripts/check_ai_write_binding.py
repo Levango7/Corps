@@ -23,6 +23,7 @@ check_ai_write_binding.py — AI 写路径的安全约束门禁（2026-12-02）
   PLAN_REQUIRED    orchestrate 的 PATCH 不再要求 planId（= 又开始信任客户端 actions）
   PLAN_UNTRUSTED   orchestrate 的 POST 不再把方案落库（= 服务端不再持有确认态）
   PROMPT_LEAK      AI 路由的 system 段出现用户/工作区数据插值（= prompt 注入面回归）
+  COPY_GUARD       通用执行接口不再校验任务/通知复制材料原文
 
 运行：python scripts/check_ai_write_binding.py [--self-test]
 退出码：0 通过；1 失败。
@@ -100,7 +101,7 @@ def analyze(
             ("EXEC_BIND_MISSING", "executor 不再接受 AgentExecution 作为第二确认态")
         )
     if (
-        "agentExecution.findFirst" not in executor_text
+        "agentExecution.updateMany" not in executor_text
         or 'status: "processing"' not in executor_text
         or "actorId: userId" not in executor_text
         or "binding.leaseUntil" not in executor_text
@@ -162,6 +163,20 @@ def analyze(
     if "aiExecutionPlan.updateMany" not in orchestrate_text:
         failures.append(("PLAN_UNTRUSTED", "orchestrate 不做状态认领（方案可被重复执行）"))
 
+    # ⑤b 通用执行接口必须调用确定性私密内容护栏
+    execution_route = next(
+        (
+            text
+            for name, text in route_files.items()
+            if name.replace("\\", "/").endswith("ai/execution/route.ts")
+        ),
+        "",
+    )
+    if "assertNoPrivateCopy(" not in execution_route:
+        failures.append(
+            ("COPY_GUARD", "ai/execution 不再校验任务/通知是否复制材料原文")
+        )
+
     # ⑤ AI 路由的 system 段不得承载用户/工作区数据
     for name, text in route_files.items():
         clean = strip_comments(text)
@@ -183,7 +198,7 @@ export async function executeAiAction(wid: string, userId: string, action: AiAct
   if (requiresDecisionAnchor(action.type)) { ... }
 }
 async function ensureWriteAnchor(tx: Tx, wid: string, userId: string, binding?: AiWriteBinding) {
-  const execution = await tx.agentExecution.findFirst({ where: { id: binding.executionId, workspaceId: wid, actorId: userId, status: "processing", leaseUntil: binding.leaseUntil } });
+  const execution = await tx.agentExecution.updateMany({ where: { id: binding.executionId, workspaceId: wid, actorId: userId, status: "processing", leaseUntil: binding.leaseUntil } });
 }
 export async function executeAiActions(wid: string, userId: string, actions: AiAction[], binding?: AiWriteBinding): Promise<AiActionResult[]> {
   return executeAiAction(wid, userId, action, binding);
@@ -200,7 +215,10 @@ await tx.aiExecutionPlan.create({ data: {} });
 await tx.aiExecutionPlan.updateMany({ where: {} });
 system: "你是助手",
 """
-    clean_files = {"chat/route.ts": "system: `固定指令`,"}
+    clean_files = {
+        "chat/route.ts": "system: `固定指令`,",
+        "web/app/api/v1/ai/execution/route.ts": "assertNoPrivateCopy(actions, sourceBundle.privateContents);",
+    }
 
     cases = [
         ("干净基线", clean_exec, clean_worker, clean_route, clean_files, None),

@@ -307,6 +307,10 @@ export const API_MESSAGES = {
     zh: "所选材料不可用、无权访问，或决策文档未正确引用来源，请检查后重试",
     en: "The selected material is unavailable or not accessible, or the decision document did not cite its sources correctly. Check and retry.",
   },
+  executionPrivateCopy: {
+    zh: "任务或通知不能复制材料原文；请用自己的话概括，并在决策文档中引用来源",
+    en: "Tasks and notifications must not copy source material verbatim. Summarize in your own words and cite the material in the decision document.",
+  },
 
   /* ── AI 交付运行时（nexusloom sidecar；2026-11-22 接线）── */
   aiDeliveryUnavailable: {

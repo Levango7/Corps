@@ -94,36 +94,45 @@
 
 独立安全审查在接管时补出的边界，均在本批收紧：
 
-- **执行锚点带租约**：`{executionId}` 现在必须同时携带 worker 认领时的 `leaseUntil`，校验条件为
-  `id + workspaceId + actorId + status="processing" + 精确 leaseUntil`。过期后被接管的执行行不能
-  再用旧 worker 的租约继续写，降低"租约过期后双 worker 各执行一次"的风险。
+- **执行锚点带租约 + 行锁**：`{executionId}` 必须携带 worker 认领时的 `leaseUntil`，校验用
+  条件 `updateMany` 同时钉住 `id + workspaceId + actorId + status="processing" + 精确 leaseUntil`。
+  条件 UPDATE 在事务内锁住执行行，堵住“校验通过→租约过期→另一 worker 接管”的竞争窗口；
+  过期租约在入口即拒。
 - **orchestrate PATCH 改 strict 执行**：`executeOrchestration` 改用 `executeAiActionsStrict`，
   任一动作失败即抛错并整笔回滚；不再出现"部分任务/文档已落库、方案却被标 rejected 且不可重试"
   的中间态。失败回退 `proposed`，由用户重新确认。
 - **区分执行阶段与登记阶段（C1）**：执行器返回即代表业务事务已提交。此后终态回写失败不能把
   方案退回 `proposed`（worker 也不能把执行退回 `pending`），否则重试会重复建任务/文档/通知。
   现在以 `executed` 标记区分：执行阶段失败才回退；登记阶段失败先重试一次条件回写，仍失败则
-  保持 `executing` / `processing` 并返回“可能已执行、勿重试”，等待人工核对。worker 的
+  保持 `executing` / `processing` 并返回“可能已执行、勿重试”。worker 的
   `completeAgentExecution` 返回 0（租约被接管）时不再计成功、也不调用 `failAgentExecution`。
+- **executing 终态化**：`ai_execution_plans` 增加 `executing_until`（认领时 10 分钟）。租约过期后
+  下一次 PATCH 把方案条件更新为 `unknown`（终态，不自动重试），避免永久卡在 `executing` 且
+  无人知道是否执行过；人工据此核对已产生的业务对象。
+- **确定性私密内容护栏**：通用执行接口在落库前校验任务标题/描述与通知正文，若出现任一材料
+  中长度 ≥24 的连续非空白片段即 422；决策文档允许引用材料。`ai_execution_sources` 的
+  `privateContents` 只在内存中使用，不落库。
 - **确认子集语义**：`selectedIndices` 缺省才执行全部服务端动作；显式空数组返回 400，
   不再把“用户什么都没选”解释成“全选”。
 - **createTask 指派校验**：`assigneeId` 必须是当前工作区成员（与 notify / createDocument.authorId
   同口径），防止通用写路径把任务指派给其它租户的用户。
 - **knowledge/extract 源级授权**（存量缺口，非本竖切引入）：文档源复用
-  `checkDocumentPermission`（与执行材料同一判据），聊天源先校验 `conversation_members` 成员；
-  无权限与不存在统一返回 null，避免借 sourceId 读取同工作区私有文档/私聊。
-  更新既有知识节点时 `metadata` 与旧值合并，不再整列覆盖。
+  `checkDocumentPermission`（与执行材料同一判据，且复用同一个 RLS 事务，不再嵌套开事务），
+  聊天源先校验 `conversation_members` 成员；无权限与不存在统一返回 null，避免借 sourceId
+  读取同工作区私有文档/私聊。更新既有知识节点时 `metadata` 与旧值合并，不再整列覆盖。
 - **Agent 身份不进 system**：`buildAgentResponsePrompt` 的 Agent 名称/角色来自 DB（创建者可编辑），
   与专属提示词、消息一起移入 user 段并包裹；system 只留固定输出契约与规则。
-- **残余边界**：prompt 隔离仍是提示词层约束，不是确定性内容检查；`wrapUntrusted` 已转义
-  内容自带的区块边界标记（防止提前闭合），但不能阻止模型被其它精心构造的措辞影响。
-  集成测试在属主连接下运行，RLS 断言有限；hardened CI 腿才真正以 `corps_app` 验证引擎层策略。
-  `executing` 方案在进程崩溃/登记持续失败时会停在该状态，需要人工核对后处理；租约校验是
-  事务内一次性读，极端接管窗口仍有理论双执行可能。`key_results.workspace_id` 与
-  `objectives.workspace_id` 尚未加复合外键；`knowledge/extract` 的文档权限检查会再开一个
-  短事务，小连接池下多占一条连接；`rls-activate.sql` 必须在 `migrate deploy` 之后执行
-  （新增表先建后激活）。`key_results` 迁移在业务表上 `ADD COLUMN + UPDATE + SET NOT NULL`
-  会持 ACCESS EXCLUSIVE 锁，大表需按维护窗口执行。
+- **key_results 复合租户外键**：迁移 `20261203120000` 增加
+  `(objective_id, workspace_id) → objectives(id, workspace_id)`，库层拒绝“A 工作区行指向 B
+  objective”的错配；应用层归属校验继续保留。
+- **激活顺序冒烟**：CI hardened 腿在 `prisma migrate deploy` 之后实际执行
+  `npx prisma db execute --file db/rls-activate.sql`，同时验证 serverless 通道与“先建表后激活”。
+- **残余边界**：prompt 隔离仍是提示词层约束；`wrapUntrusted` 已转义内容自带的区块边界标记
+  （防止提前闭合），但不能阻止模型被其它精心构造的措辞影响。集成测试在属主连接下运行，
+  RLS 断言有限；hardened CI 腿才真正以 `corps_app` 验证引擎层策略。`unknown` 方案需人工
+  核对已产生的业务对象，系统不会自动重试。`key_results` 迁移在业务表上
+  `ADD COLUMN + UPDATE + SET NOT NULL` 会持 ACCESS EXCLUSIVE 锁，大表需按维护窗口执行。
+  AI 产出的可追溯页面（F4）仍未做。
 
 ## 后果
 

@@ -327,6 +327,7 @@ async function patchAiOrchestrate(req: NextRequest) {
           status: true,
           actions: true,
           expiresAt: true,
+          executingUntil: true,
         },
       }),
     ctx.payload.sub,
@@ -344,6 +345,40 @@ async function patchAiOrchestrate(req: NextRequest) {
     return NextResponse.json(
       { code: 403, message: apiMsg(req, "forbidden"), data: null },
       { status: 403 },
+    );
+  }
+  if (plan.status === "executing") {
+    // 执行租约过期 ⇒ 进程可能在“业务已提交/未提交”之间崩溃。这里**不自动重试**
+    // （业务可能已落库），只把方案标成终态 unknown，后续按“执行状态未知”处理。
+    const now = new Date();
+    if (!plan.executingUntil || plan.executingUntil.getTime() < now.getTime()) {
+      await runWithWorkspace(
+        body.wid,
+        (tx) =>
+          tx.aiExecutionPlan.updateMany({
+            where: {
+              id: plan.id,
+              status: "executing",
+              OR: [{ executingUntil: null }, { executingUntil: { lt: now } }],
+            },
+            data: { status: "unknown", executingUntil: null },
+          }),
+        ctx.payload.sub,
+      ).catch(() => undefined);
+      return NextResponse.json(
+        { code: 500, message: apiMsg(req, "aiPlanExecutionUnknown"), data: null },
+        { status: 500 },
+      );
+    }
+    return NextResponse.json(
+      { code: 409, message: apiMsg(req, "aiPlanAlreadyExecuted"), data: null },
+      { status: 409 },
+    );
+  }
+  if (plan.status === "unknown") {
+    return NextResponse.json(
+      { code: 500, message: apiMsg(req, "aiPlanExecutionUnknown"), data: null },
+      { status: 500 },
     );
   }
   if (plan.status !== "proposed") {
@@ -441,7 +476,10 @@ async function patchAiOrchestrate(req: NextRequest) {
     async (tx) => {
       const res = await tx.aiExecutionPlan.updateMany({
         where: { id: plan.id, status: "proposed" },
-        data: { status: "executing" },
+        data: {
+          status: "executing",
+          executingUntil: new Date(Date.now() + 10 * 60 * 1000),
+        },
       });
       return res.count;
     },
@@ -488,6 +526,7 @@ async function patchAiOrchestrate(req: NextRequest) {
           data: {
             status: success ? "executed" : "rejected",
             executedAt: new Date(),
+            executingUntil: null,
             result: results as unknown as object[],
           },
         }),
@@ -517,6 +556,7 @@ async function patchAiOrchestrate(req: NextRequest) {
             data: {
               status: "executed",
               executedAt: new Date(),
+              executingUntil: null,
               ...(results ? { result: results as unknown as object[] } : {}),
             },
           }),
@@ -541,7 +581,7 @@ async function patchAiOrchestrate(req: NextRequest) {
       (tx) =>
         tx.aiExecutionPlan.updateMany({
           where: { id: plan.id, status: "executing" },
-          data: { status: "proposed" },
+          data: { status: "proposed", executingUntil: null },
         }),
       ctx.payload.sub,
     ).catch(() => undefined);
