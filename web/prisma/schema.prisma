@@ -220,6 +220,8 @@ model Workspace {
   conversations      Conversation[]
   deliverables       Deliverable[]
   deliveryOutbox     DeliveryOutbox[]
+  deliverableWebhookEvents DeliverableWebhookEvent[]
+  deliverableReconciliationAudits DeliverableReconciliationAudit[]
   agentExecutions    AgentExecution[]
   agentDecisionLoop  AgentDecisionLoop?
   aiExecutionPlans   AiExecutionPlan[]
@@ -2658,9 +2660,13 @@ model Deliverable {
   createdAt     DateTime  @default(now()) @db.Timestamptz @map("created_at")
   finishedAt    DateTime? @map("finished_at") @db.Timestamptz
   updatedAt     DateTime  @updatedAt @db.Timestamptz @map("updated_at")
+  reconcileAttempts Int   @default(0) @map("reconcile_attempts")
+  nextReconcileAt DateTime? @map("next_reconcile_at") @db.Timestamptz
 
   workspace  Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   user       User      @relation("DeliverableUser", fields: [createdBy], references: [id], onDelete: Cascade)
+  webhookEvents DeliverableWebhookEvent[]
+  reconciliationAudits DeliverableReconciliationAudit[]
 
   @@unique([workspaceId, taskId])
   @@index([workspaceId, status])
@@ -2742,6 +2748,44 @@ model DeliveryOutbox {
   @@index([status, nextAttemptAt])
   @@index([leaseUntil])
   @@map("delivery_outbox")
+}
+
+/// Webhook 幂等账：显式 event_id 优先，否则存规范化事件指纹。
+model DeliverableWebhookEvent {
+  workspaceId   String   @map("workspace_id") @db.Uuid
+  eventKey      String   @map("event_key") @db.VarChar(200)
+  deliverableId String   @map("deliverable_id") @db.Uuid
+  taskId        String   @map("task_id") @db.VarChar(64)
+  fingerprint   String   @map("fingerprint") @db.VarChar(64)
+  status        String   @map("status") @db.VarChar(20)
+  receivedAt    DateTime @default(now()) @map("received_at") @db.Timestamptz
+
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliverable Deliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+
+  @@id([workspaceId, eventKey])
+  @@index([workspaceId, taskId])
+  @@map("deliverable_webhook_events")
+}
+
+/// 交付对账审计：每次补偿的原因、尝试次数和最终结果，不含任何密钥或正文。
+model DeliverableReconciliationAudit {
+  id            String   @id @default(uuid()) @db.Uuid
+  workspaceId   String   @map("workspace_id") @db.Uuid
+  deliverableId String   @map("deliverable_id") @db.Uuid
+  taskId        String   @map("task_id") @db.VarChar(64)
+  reason        String   @db.VarChar(20)
+  attempt       Int
+  result        String   @db.VarChar(20)
+  errorCode     String?  @map("error_code") @db.VarChar(50)
+  createdAt     DateTime @default(now()) @db.Timestamptz @map("created_at")
+
+  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  deliverable Deliverable @relation(fields: [deliverableId], references: [id], onDelete: Cascade)
+
+  @@index([workspaceId, createdAt])
+  @@index([deliverableId, createdAt])
+  @@map("deliverable_reconciliation_audit")
 }
 
 model EmailAccount {

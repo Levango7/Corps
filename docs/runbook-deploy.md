@@ -143,6 +143,115 @@ docker compose up -d cron
    docker compose up -d
    ```
 
+### 3.3 可选 Nexusloom AI 交付运行时
+
+`docker-compose.yml` 用 `ai-delivery` profile 定义 `nexusloom-admin` 与
+`nexusloom-worker`。**不传 profile 时默认服务集不变**，不会启动 sidecar；启用后 Corps
+通过 `http://nexusloom-admin:8910` 访问它，并等待 Admin API 健康后才启动。条件依赖使用
+Compose 2.20+ 的 `required: false`；生产 overlay 本身已要求 2.24+。
+
+#### 启用
+
+1. 先从 Nexusloom 源码检出构建基础镜像（标签必须与 `.env` 的
+   `NEXUSLOOM_BASE_IMAGE` 一致）：
+
+   ```bash
+   docker build -t nexusloom:staging /path/to/nexusloom
+   ```
+
+2. 在 `.env` 设置强随机 `NEXUSLOOM_API_KEY`（`openssl rand -hex 32`），按需填写
+   `BOCHA_API_KEY` / `TAVILY_API_KEY` / `SERPER_API_KEY` / `METASO_API_KEY` 与 LLM
+   供应商变量。**不要提交 `.env`。**
+
+3. 启动：
+
+   ```bash
+   docker compose --profile ai-delivery up -d --build
+   docker compose --profile ai-delivery ps
+   ```
+
+   `NEXUSLOOM_API_KEY` 为空时两个 sidecar 容器都会启动失败；Admin API 不映射宿主机
+   端口，只允许 Corps 在同一 Docker 网络内访问。使用生产 overlay 时：
+
+   ```bash
+   docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml \
+     --profile ai-delivery up -d --build
+   ```
+
+#### 日志与健康检查
+
+```bash
+docker compose --profile ai-delivery logs --tail=200 nexusloom-admin
+docker compose --profile ai-delivery logs --tail=200 nexusloom-worker
+docker compose --profile ai-delivery exec nexusloom-admin \
+  python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8910/health', timeout=3).read().decode())"
+docker compose --profile ai-delivery exec nexusloom-worker sh -c 'kill -0 1'
+```
+
+Admin API 的 `/health` 免鉴权；任务与下载接口需要 `Authorization: Bearer`。
+应用侧地址可用 `NEXUSLOOM_URL` 覆盖，但客户端只接受回环、私网或 compose 服务名
+`nexusloom-admin`；Vercel 等公网 Serverless 形态须同时设置
+`NEXUSLOOM_DEPLOYMENT_MODE=public` 并使用 `https://` sidecar 地址。部署形态矩阵、
+密钥轮换与配置自检见
+[docs/nexusloom-environment-contract.md](nexusloom-environment-contract.md)。
+
+#### 停用与删除
+
+停用 sidecar 但保留 Corps 和全部数据卷：
+
+```bash
+docker compose --profile ai-delivery stop nexusloom-admin nexusloom-worker
+```
+
+连同 sidecar 容器一起删除（**不加 `-v`，不删数据卷**）：
+
+```bash
+docker compose --profile ai-delivery rm -f nexusloom-admin nexusloom-worker
+```
+
+#### 备份与恢复
+
+状态库、任务队列、版本、产物、日志、checkpoint 与 SafeWriter 备份分别落在
+`<compose-project>-nexusloom-{state,versions,output,logs,checkpoints,backups}` 六个命名卷。
+生产 overlay 的项目名是 `corps`；自部署时项目名默认取仓库目录名，可用
+`COMPOSE_PROJECT_NAME` 固定。`docker compose down` 不删卷；**`docker compose down -v`
+会删除这些卷，不要在日常停服时使用。**
+
+SQLite 使用 WAL，备份前先停两个 sidecar 容器，避免拷到半状态。以下以生产项目名
+`corps` 为例；自部署先把 `P` 改成实际 Compose 项目名：
+
+```bash
+docker compose --profile ai-delivery stop nexusloom-admin nexusloom-worker
+P=corps
+mkdir -p backups
+docker run --rm \
+  -v "${P}-nexusloom-state:/state" \
+  -v "${P}-nexusloom-versions:/versions" \
+  -v "${P}-nexusloom-output:/output" \
+  -v "${P}-nexusloom-logs:/logs" \
+  -v "${P}-nexusloom-checkpoints:/checkpoints" \
+  -v "${P}-nexusloom-backups:/backups" \
+  -v "$PWD/backups:/backup" alpine:3.21 \
+  sh -c 'tar czf "/backup/nexusloom-$(date +%Y%m%d-%H%M%S).tgz" -C / state versions output logs checkpoints backups'
+```
+
+恢复会覆盖对应卷，先确认备份完整并停掉 sidecar：
+
+```bash
+docker compose --profile ai-delivery stop nexusloom-admin nexusloom-worker
+P=corps
+docker run --rm \
+  -v "${P}-nexusloom-state:/state" \
+  -v "${P}-nexusloom-versions:/versions" \
+  -v "${P}-nexusloom-output:/output" \
+  -v "${P}-nexusloom-logs:/logs" \
+  -v "${P}-nexusloom-checkpoints:/checkpoints" \
+  -v "${P}-nexusloom-backups:/backups" \
+  -v "$PWD/backups:/backup:ro" alpine:3.21 \
+  sh -c 'find /state /versions /output /logs /checkpoints /backups -mindepth 1 -delete && tar xzf /backup/nexusloom-<timestamp>.tgz -C /'
+docker compose --profile ai-delivery up -d nexusloom-admin nexusloom-worker
+```
+
 ---
 
 ## 4. 回滚流程

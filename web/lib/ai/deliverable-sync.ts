@@ -82,7 +82,7 @@ export async function syncDeliverableFromLoom(args: {
   userId: string;
   row: SyncableDeliverable;
   /** UI 访问会补充后续同步意图；worker 自身处理时不重复自生产。 */
-  source?: "ui" | "worker";
+  source?: "ui" | "worker" | "reconcile";
 }): Promise<DeliverableSyncResult> {
   const { wid, userId, row, source = "ui" } = args;
   const detail = await getLoomTask(row.taskId);
@@ -101,6 +101,19 @@ export async function syncDeliverableFromLoom(args: {
   const outcome = await runWithWorkspace(
     wid,
     async (tx) => {
+      const current = await tx.deliverable.findFirst({
+        where: { id: row.id, workspaceId: wid },
+        select: { status: true },
+      });
+      if (!current || isTerminalDeliverableStatus(current.status)) {
+        return {
+          approvalInstanceId: row.approvalInstanceId,
+          decision: null,
+          status: current?.status ?? row.status,
+          applied: false,
+        };
+      }
+
       let approvalInstanceId = row.approvalInstanceId;
 
       // 内存 awaiting 与持久 pending 都是真实人审事实；仅 paused 投影不建单，
@@ -127,8 +140,12 @@ export async function syncDeliverableFromLoom(args: {
       const outputPath = detail.output_path ?? row.outputPath;
       const outputSummary = (detail.output_content ?? "").slice(0, 2000) || row.outputSummary;
 
-      await tx.deliverable.update({
-        where: { id: row.id },
+      const updated = await tx.deliverable.updateMany({
+        where: {
+          id: row.id,
+          workspaceId: wid,
+          status: { notIn: ["done", "completed", "failed", "error", "cancelled"] },
+        },
         data: {
           status: displayStatus,
           ...(finishedAt ? { finishedAt } : {}),
@@ -136,6 +153,18 @@ export async function syncDeliverableFromLoom(args: {
           outputSummary,
         },
       });
+      if (updated.count === 0) {
+        const latest = await tx.deliverable.findFirst({
+          where: { id: row.id, workspaceId: wid },
+          select: { status: true },
+        });
+        return {
+          approvalInstanceId,
+          decision: null,
+          status: latest?.status ?? row.status,
+          applied: false,
+        };
+      }
 
       // 决策与后续同步都持久化为 outbox 意图，由后台 worker 执行。
       if (decision) {
@@ -155,14 +184,14 @@ export async function syncDeliverableFromLoom(args: {
         });
       }
 
-      return { approvalInstanceId, decision };
+      return { approvalInstanceId, decision, status: displayStatus, applied: true };
     },
     userId,
   );
 
   return {
     detail,
-    status: displayStatus,
+    status: outcome.status,
     finishedAt: detail.finished_at ? new Date(detail.finished_at) : null,
     outputPath: detail.output_path ?? row.outputPath,
     outputSummary: (detail.output_content ?? "").slice(0, 2000) || row.outputSummary,

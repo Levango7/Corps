@@ -30,8 +30,8 @@
 --     webhook   支付通道回调（订阅与计划同步）
 --     invite    按 token 读取邀请（公开预览/接受前的取件）
 --     seat      邀请/接受的席位保护段（wid+uid 齐备，允许 FOR UPDATE 行锁）
---     cron      定时作业跨工作区只读扫描（截止日提醒）；
---               delivery_outbox/agent_executions 是写例外，专供有界后台 worker 与事务内入队
+--     cron      定时作业跨工作区只读扫描（截止日提醒、交付对账）；
+--               delivery_outbox/agent_executions/交付对账状态是写例外，专供有界后台 worker 与事务内入队
 --     calendar  日历同步跨工作区只读扫描（任务定位/用户截止日任务扫描；无写入路径）
 --   public_token 不属于 op 枚举：documents 公开分享读按 share_token 与之相等放行
 --   （p_documents_share_select，仅 SELECT），token 本身 192 位熵不可猜。
@@ -101,6 +101,8 @@ BEGIN
     'gov_docs','gov_doc_opinions','gov_doc_exchanges','gov_doc_attachments',
     -- AI 交付域（nexusloom sidecar 交付账本落库；workspace_id 谓词）
     'deliverables',
+    'deliverable_webhook_events',
+    'deliverable_reconciliation_audit',
     -- 交付同步 outbox（worker 仅经 cron op；其余入口只允许工作区 SELECT）
     'delivery_outbox',
     -- 决策执行委托（同上：工作区只读，worker 仅经 cron op）
@@ -1077,6 +1079,9 @@ CREATE POLICY p_email_accounts_delete ON email_accounts FOR DELETE
 DROP POLICY IF EXISTS p_deliverables_select ON deliverables;
 CREATE POLICY p_deliverables_select ON deliverables FOR SELECT
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverables_cron_select ON deliverables;
+CREATE POLICY p_deliverables_cron_select ON deliverables FOR SELECT
+  USING (current_setting('app.auth_op', true) = 'cron');
 DROP POLICY IF EXISTS p_deliverables_insert ON deliverables;
 CREATE POLICY p_deliverables_insert ON deliverables FOR INSERT
   WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
@@ -1086,6 +1091,36 @@ CREATE POLICY p_deliverables_update ON deliverables FOR UPDATE
   WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 DROP POLICY IF EXISTS p_deliverables_delete ON deliverables;
 CREATE POLICY p_deliverables_delete ON deliverables FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+
+-- ── deliverable_webhook_events ──
+DROP POLICY IF EXISTS p_deliverable_webhook_events_select ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_select ON deliverable_webhook_events FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_insert ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_insert ON deliverable_webhook_events FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_update ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_update ON deliverable_webhook_events FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_webhook_events_delete ON deliverable_webhook_events;
+CREATE POLICY p_deliverable_webhook_events_delete ON deliverable_webhook_events FOR DELETE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+
+-- ── deliverable_reconciliation_audit ──
+DROP POLICY IF EXISTS p_deliverable_reconciliation_audit_select ON deliverable_reconciliation_audit;
+CREATE POLICY p_deliverable_reconciliation_audit_select ON deliverable_reconciliation_audit FOR SELECT
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_reconciliation_audit_insert ON deliverable_reconciliation_audit;
+CREATE POLICY p_deliverable_reconciliation_audit_insert ON deliverable_reconciliation_audit FOR INSERT
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_reconciliation_audit_update ON deliverable_reconciliation_audit;
+CREATE POLICY p_deliverable_reconciliation_audit_update ON deliverable_reconciliation_audit FOR UPDATE
+  USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid)
+  WITH CHECK (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
+DROP POLICY IF EXISTS p_deliverable_reconciliation_audit_delete ON deliverable_reconciliation_audit;
+CREATE POLICY p_deliverable_reconciliation_audit_delete ON deliverable_reconciliation_audit FOR DELETE
   USING (workspace_id = NULLIF(current_setting('app.workspace_id', true), '')::uuid);
 
 -- ── delivery_outbox ──

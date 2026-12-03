@@ -99,6 +99,14 @@ services:
       NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:?请在 deploy/.env.prod 设置 NEXT_PUBLIC_APP_URL（https:// 开头）}
     logging: *logging
 
+  # ─── Nexusloom 交付运行时（可选 profile：ai-delivery）────────────────────
+  # 仅声明生产差异；服务、profile、卷与健康检查继续继承根 compose。
+  nexusloom-admin:
+    logging: *logging
+
+  nexusloom-worker:
+    logging: *logging
+
   # ─── cron 调度容器 ────────────────────────────────────────────────────────
   cron:
     # 与 app 同 tag：基线写死 corps-web:latest，生产必须跟随 CORPS_IMAGE_TAG，
