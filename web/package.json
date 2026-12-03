@@ -29,7 +29,7 @@
   "dependencies": {
     "@ai-sdk/openai": "^4.0.125",
     "@ai-sdk/provider": "4.0.39",
-    "@ai-sdk/react": "4.0.188",
+    "@ai-sdk/react": "4.0.190",
     "@livekit/components-react": "^2.9.26",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
