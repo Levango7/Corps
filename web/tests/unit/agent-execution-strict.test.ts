@@ -5,11 +5,14 @@ const mocks = vi.hoisted(() => ({
   documentCreate: vi.fn(),
   taskCreate: vi.fn(),
   notificationCreate: vi.fn(),
+  executionFindFirst: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ runWithWorkspace: mocks.runWithWorkspace }));
 
 import { executeAiActionsStrict } from "@/lib/ai/executor";
+
+const LEASE = new Date("2026-01-01T00:00:00Z");
 
 describe("strict decision executor", () => {
   beforeEach(() => {
@@ -20,11 +23,12 @@ describe("strict decision executor", () => {
         task: { create: mocks.taskCreate },
         notification: { create: mocks.notificationCreate },
         agentExecution: {
-          findFirst: vi.fn().mockResolvedValue({ id: "execution-1" }),
+          findFirst: mocks.executionFindFirst,
         },
         member: { findFirst: vi.fn().mockResolvedValue({ userId: "member-1" }) },
       }),
     );
+    mocks.executionFindFirst.mockResolvedValue({ id: "execution-1" });
     mocks.documentCreate.mockResolvedValue({ id: "doc-1", title: "决策文档" });
     mocks.taskCreate.mockResolvedValue({ id: "task-1", title: "跟进" });
     mocks.notificationCreate.mockResolvedValue({ id: "notification-1" });
@@ -45,13 +49,24 @@ describe("strict decision executor", () => {
         },
         { type: "notify", userId: "member-1", message: "跟进" },
       ],
-      { executionId: "execution-1", leaseUntil: new Date("2026-01-01T00:00:00Z") },
+      { executionId: "execution-1", leaseUntil: LEASE },
     );
     expect(results.map((r) => (r.result as { id: string }).id)).toEqual([
       "doc-1",
       "task-1",
       "notification-1",
     ]);
+    // 锚点条件必须钉住租户/actor/状态/精确租约；只 mock 返回非 null 不算通过。
+    expect(mocks.executionFindFirst).toHaveBeenCalledWith({
+      where: {
+        id: "execution-1",
+        workspaceId: "wid-1",
+        actorId: "user-1",
+        status: "processing",
+        leaseUntil: { gte: LEASE, lt: new Date(LEASE.getTime() + 1) },
+      },
+      select: { id: true },
+    });
   });
 
   it("任一动作失败立即抛错，不能返回部分成功", async () => {
@@ -69,7 +84,7 @@ describe("strict decision executor", () => {
             dueDate: "not-a-date",
           },
         ],
-        { executionId: "execution-1", leaseUntil: new Date("2026-01-01T00:00:00Z") },
+        { executionId: "execution-1", leaseUntil: LEASE },
       ),
     ).rejects.toThrow("无效的截止日期");
     expect(mocks.documentCreate).toHaveBeenCalledOnce();
