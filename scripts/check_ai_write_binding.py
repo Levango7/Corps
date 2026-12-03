@@ -17,8 +17,9 @@ check_ai_write_binding.py — AI 写路径的安全约束门禁（2026-12-02）
 本脚本就是那个门禁。
 
 判据：
-  BIND_MISSING      executor 的写动作分支没有走决策锚点校验（ensureDecisionAnchor）
-  BIND_SIGNATURE   executor 的公开函数签名不再接受决策锚点
+  BIND_MISSING      executor 的写动作分支没有走锚点校验（ensureWriteAnchor）
+  BIND_SIGNATURE   executor 的公开函数签名不再接受写锚点
+  EXEC_BIND_MISSING 决策执行 worker 不传执行锚点，或锚点校验不限定 processing/actor
   PLAN_REQUIRED    orchestrate 的 PATCH 不再要求 planId（= 又开始信任客户端 actions）
   PLAN_UNTRUSTED   orchestrate 的 POST 不再把方案落库（= 服务端不再持有确认态）
   PROMPT_LEAK      AI 路由的 system 段出现用户/工作区数据插值（= prompt 注入面回归）
@@ -35,6 +36,7 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "web"
 
 EXECUTOR = WEB / "lib" / "ai" / "executor.ts"
+EXECUTION_WORKER = WEB / "lib" / "ai" / "execution" / "worker.ts"
 ORCHESTRATE_ROUTE = WEB / "app" / "api" / "v1" / "ai" / "orchestrate" / "route.ts"
 DECISION_BINDING = WEB / "lib" / "ai" / "decision-binding.ts"
 AI_ROUTES = WEB / "app" / "api" / "v1" / "ai"
@@ -68,6 +70,7 @@ def strip_comments(text: str) -> str:
 
 def analyze(
     executor_text: str,
+    worker_text: str,
     orchestrate_text: str,
     route_files: dict[str, str],
 ) -> list[tuple[str, str]]:
@@ -87,11 +90,41 @@ def analyze(
                 )
             )
 
-    # ② 写动作必须真的走锚点校验
-    if "ensureDecisionAnchor" not in executor_text:
-        failures.append(("BIND_MISSING", "executor 不校验决策锚点"))
+    # ② 写动作必须真的走锚点校验（Decision 或已认领的 AgentExecution）
+    if "await ensureWriteAnchor(" not in executor_text:
+        failures.append(("BIND_MISSING", "executor 不校验写锚点"))
     if "requiresDecisionAnchor(action.type)" not in executor_text:
         failures.append(("BIND_MISSING", "executor 不按动作类型判定锚点"))
+    if not re.search(r"interface\s+AiExecutionBinding\s*\{", executor_text):
+        failures.append(
+            ("EXEC_BIND_MISSING", "executor 不再接受 AgentExecution 作为第二确认态")
+        )
+    if (
+        "agentExecution.findFirst" not in executor_text
+        or 'status: "processing"' not in executor_text
+        or "actorId: userId" not in executor_text
+    ):
+        failures.append(
+            (
+                "EXEC_BIND_MISSING",
+                "执行锚点校验未限定 agentExecution 的 workspace/actor/processing 状态",
+            )
+        )
+    m = re.search(r"export async function executeAiActionsStrict\((.*?)\)", executor_text, re.S)
+    if not m:
+        failures.append(("EXEC_BIND_MISSING", "executor 找不到 executeAiActionsStrict"))
+    elif "binding: AiWriteBinding" not in m.group(1):
+        failures.append(
+            ("EXEC_BIND_MISSING", "executeAiActionsStrict 不再强制要求写锚点参数")
+        )
+
+    # ②b 决策执行 worker 必须把已认领的执行行作为锚点传入
+    if "executeAiActionsStrict(" not in worker_text:
+        failures.append(("EXEC_BIND_MISSING", "execution worker 不调用 strict executor"))
+    if "executionId: row.id" not in worker_text:
+        failures.append(
+            ("EXEC_BIND_MISSING", "execution worker 未把已认领执行行作为锚点传入")
+        )
 
     # ③ 需要锚点的写动作白名单不得被放宽
     m = re.search(r"AI_WRITE_ACTION_TYPES\s*=\s*\[(.*?)\]", executor_text, re.S)
@@ -140,14 +173,23 @@ def analyze(
 
 def self_test() -> int:
     clean_exec = """
-export async function executeAiAction(wid: string, userId: string, action: AiAction, binding?: AiDecisionBinding): Promise<AiActionResult> {
-  const a = await ensureDecisionAnchor(tx, wid, binding);
+export interface AiExecutionBinding { executionId: string }
+export type AiWriteBinding = AiDecisionBinding | AiExecutionBinding;
+export async function executeAiAction(wid: string, userId: string, action: AiAction, binding?: AiWriteBinding): Promise<AiActionResult> {
+  const a = await ensureWriteAnchor(tx, wid, userId, binding);
   if (requiresDecisionAnchor(action.type)) { ... }
 }
-export async function executeAiActions(wid: string, userId: string, actions: AiAction[], binding?: AiDecisionBinding): Promise<AiActionResult[]> {
+async function ensureWriteAnchor(tx: Tx, wid: string, userId: string, binding?: AiWriteBinding) {
+  const execution = await tx.agentExecution.findFirst({ where: { id: binding.executionId, workspaceId: wid, actorId: userId, status: "processing" } });
+}
+export async function executeAiActions(wid: string, userId: string, actions: AiAction[], binding?: AiWriteBinding): Promise<AiActionResult[]> {
   return executeAiAction(wid, userId, action, binding);
 }
+export async function executeAiActionsStrict(wid: string, userId: string, actions: AiAction[], binding: AiWriteBinding): Promise<AiActionResult[]> { ... }
 export const AI_WRITE_ACTION_TYPES = ["createTask","notify","createDocument","scheduleMeeting","updateTaskStatus","sendAnnouncement"];
+"""
+    clean_worker = """
+const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, { executionId: row.id });
 """
     clean_route = """
 const patchSchema = z.object({ wid: z.string().uuid(), planId: z.string().uuid().optional() });
@@ -158,28 +200,40 @@ system: "你是助手",
     clean_files = {"chat/route.ts": "system: `固定指令`,"}
 
     cases = [
-        ("干净基线", clean_exec, clean_route, clean_files, None),
-        ("executor 摘掉锚点参数", clean_exec.replace(", binding?: AiDecisionBinding", ""),
-         clean_route, clean_files, "BIND_SIGNATURE"),
-        ("executor 不校验锚点", clean_exec.replace("await ensureDecisionAnchor(tx, wid, binding);", ""),
-         clean_route, clean_files, "BIND_MISSING"),
+        ("干净基线", clean_exec, clean_worker, clean_route, clean_files, None),
+        ("executor 摘掉锚点参数", clean_exec.replace(", binding?: AiWriteBinding", ""),
+         clean_worker, clean_route, clean_files, "BIND_SIGNATURE"),
+        ("executor 不校验锚点", clean_exec.replace("await ensureWriteAnchor(tx, wid, userId, binding);", ""),
+         clean_worker, clean_route, clean_files, "BIND_MISSING"),
+        ("executor 去掉执行锚点类型", clean_exec.replace("export interface AiExecutionBinding { executionId: string }", ""),
+         clean_worker, clean_route, clean_files, "EXEC_BIND_MISSING"),
+        ("执行锚点不限 processing", clean_exec.replace('status: "processing"', 'status: "pending"'),
+         clean_worker, clean_route, clean_files, "EXEC_BIND_MISSING"),
+        ("strict 不强制锚点", clean_exec.replace("binding: AiWriteBinding", ""),
+         clean_worker, clean_route, clean_files, "EXEC_BIND_MISSING"),
+        ("worker 不传执行锚点", clean_exec,
+         clean_worker.replace(", { executionId: row.id }", ""),
+         clean_route, clean_files, "EXEC_BIND_MISSING"),
         ("白名单放宽一个写动作",
          clean_exec.replace('"sendAnnouncement"', '"sendAnnouncementX"'),
-         clean_route, clean_files, "BIND_MISSING"),
-        ("PATCH 不要求 planId", clean_exec, clean_route.replace("planId: z.string().uuid().optional()", ""),
+         clean_worker, clean_route, clean_files, "BIND_MISSING"),
+        ("PATCH 不要求 planId", clean_exec, clean_worker,
+         clean_route.replace("planId: z.string().uuid().optional()", ""),
          clean_files, "PLAN_REQUIRED"),
-        ("方案不落库", clean_exec, clean_route.replace("tx.aiExecutionPlan.create({ data: {} });", ""),
+        ("方案不落库", clean_exec, clean_worker,
+         clean_route.replace("tx.aiExecutionPlan.create({ data: {} });", ""),
          clean_files, "PLAN_UNTRUSTED"),
-        ("不做状态认领", clean_exec, clean_route.replace("tx.aiExecutionPlan.updateMany({ where: {} });", ""),
+        ("不做状态认领", clean_exec, clean_worker,
+         clean_route.replace("tx.aiExecutionPlan.updateMany({ where: {} });", ""),
          clean_files, "PLAN_UNTRUSTED"),
-        ("system 段混入客户端正文", clean_exec, clean_route,
+        ("system 段混入客户端正文", clean_exec, clean_worker, clean_route,
          {"chat/route.ts": "system: `文档内容：\\n${body.documentContent}`,"},
          "PROMPT_LEAK"),
     ]
 
     bad = 0
-    for label, ex, orch, files, want in cases:
-        failures = analyze(ex, orch, files)
+    for label, ex, worker, orch, files, want in cases:
+        failures = analyze(ex, worker, orch, files)
         codes = set(c for c, _ in failures)
         if want is None:
             ok = not failures
@@ -199,7 +253,7 @@ def main() -> int:
         print("== 注入式变异自检（AI 写路径约束）==")
         return self_test()
 
-    for path in (EXECUTOR, ORCHESTRATE_ROUTE, DECISION_BINDING):
+    for path in (EXECUTOR, EXECUTION_WORKER, ORCHESTRATE_ROUTE, DECISION_BINDING):
         if not path.exists():
             print("ERROR: 缺少 " + str(path.relative_to(ROOT)), file=sys.stderr)
             return 1
@@ -209,7 +263,9 @@ def main() -> int:
         for path in sorted(AI_ROUTES.rglob("route.ts")):
             route_files[str(path.relative_to(ROOT))] = read(path)
 
-    failures = analyze(read(EXECUTOR), read(ORCHESTRATE_ROUTE), route_files)
+    failures = analyze(
+        read(EXECUTOR), read(EXECUTION_WORKER), read(ORCHESTRATE_ROUTE), route_files
+    )
 
     if failures:
         print("")

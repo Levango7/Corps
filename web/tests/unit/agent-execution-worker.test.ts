@@ -39,7 +39,9 @@ describe("decision execution worker", () => {
   it("原子执行成功后保存真实结果并终态完成", async () => {
     mocks.claim.mockResolvedValueOnce(row).mockResolvedValueOnce(null);
     const stats = await processAgentExecutionBatch(5);
-    expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions);
+    expect(mocks.execute).toHaveBeenCalledWith("wid-1", "user-1", row.plan.actions, {
+      executionId: "execution-1",
+    });
     expect(mocks.complete).toHaveBeenCalledWith(
       "execution-1",
       row.leaseUntil,

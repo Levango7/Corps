@@ -45,12 +45,20 @@
 ### 2. 决策锚点强制绑定
 
 - 新增 `web/lib/ai/decision-binding.ts` 作为**唯一判定入口**：`resolveDecisionAnchor()`（校验决策存在且属于当前工作区）+ `actionsRequireDecisionAnchor()`。
-- `web/lib/ai/executor.ts`：`executeAiAction` / `executeAiActions` 接受 `binding`；**除 `createDecision` 外的全部写动作**在事务内先过 `ensureDecisionAnchor`，无锚点即拒（返回 `success: false`，不写库）。
+- `web/lib/ai/executor.ts`：`executeAiAction` / `executeAiActions` 接受 `binding`；**除 `createDecision` 外的全部写动作**在事务内先过 `ensureWriteAnchor`，无锚点即拒（返回 `success: false`，不写库）。
 - `ai/tools/execute` 的写类工具（`create_task`）：路由层校验决策归属 → 不匹配即 403；工具内再校验一次（纵深防御）。
 - `ai/knowledge/extract`：`decisionId` **必填**，且写入 `KnowledgeNode.metadata.decisionId`（可查：这条知识依据哪条决策沉淀）。
 - `createDecision` 是唯一豁免：它的产物**就是**决策，决策此刻还不存在，锚点由 action 自带的 `taskId` 承担。
 
 > **为什么豁免 createDecision**：报告 A1 的括号列表是「任务、文档、知识节点、日程」——决策本身不在其中，且决策无法引用自己。要求"创建决策前必须已有一条决策"会造成先有鸡还是先有蛋。
+
+> **第二种确认态：决策执行 worker（接管补洞，2026-12-03）**：A1/A2/A3 的
+> `agent_executions` 由发起人创建、worker 仅认领 `pending/processing`，方案本身就是服务端
+> 持有的确认态；周决策与通用委托经常在同一批动作里先建决策文档再建任务，此时 Decision
+> 行尚不存在。因此 executor 的写锚点扩展为联合类型：`{decisionId}`（对话/工具路径）或
+> `{executionId}`（决策执行 worker）。执行锚点必须满足 `id + workspaceId + actorId +
+> status="processing"`，缺省或跨租户/他人/已结束的执行一律拒绝；worker 强制传入已认领行。
+> 这不是放宽约束，而是承认两类服务端确认态：Decision 行与 AgentExecution 行。
 
 ### 3. 上下文分层与注入隔离
 
@@ -75,7 +83,8 @@
 ### 4. 门禁与回归
 
 - 新增 `scripts/check_ai_write_binding.py`（进 CI `rls-coverage` job），三条红因各带注入式变异自检：
-  - `BIND_SIGNATURE` / `BIND_MISSING`：executor 必须接受并强制决策锚点，且写动作白名单不得被放宽；
+  - `BIND_SIGNATURE` / `BIND_MISSING`：executor 必须接受并强制写锚点，且写动作白名单不得被放宽；
+  - `EXEC_BIND_MISSING`：执行锚点必须限定 workspace/actor/processing，worker 必须传入已认领执行行；
   - `PLAN_REQUIRED` / `PLAN_UNTRUSTED`：orchestrate 必须要求 `planId`、必须落库、必须做状态认领；
   - `PROMPT_LEAK`：AI 路由的 system 段不得出现用户/工作区数据插值。
 - 新增集成测试 `web/tests/integration/ai-write-binding.test.ts`（12 例）：确认态、决策锚点、归属、单次执行、过期、跨租户不可见。

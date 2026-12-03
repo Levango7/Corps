@@ -26,7 +26,11 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
     stats.claimed++;
     try {
       const plan = row.plan as { actions: AiAction[] };
-      const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions);
+      // 决策执行以 worker 已认领的 agent_execution 为确认态锚点；
+      // 该路径先建决策文档再建任务，不能要求一条尚不存在的 Decision。
+      const results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, {
+        executionId: row.id,
+      });
       await completeAgentExecution(row.id, row.leaseUntil, {
         actions: results,
         summary: "decision execution completed",

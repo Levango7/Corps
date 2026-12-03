@@ -2,7 +2,7 @@
 -- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261201073000_allow_planning_status（107 表，agent_executions 允许 planning 占位）
+-- 对应迁移: 20261203000000_add_ai_execution_plans（108 表；新增 ai_execution_plans，key_results 补 workspace_id）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -6089,8 +6089,8 @@ ALTER TABLE ONLY public.yjs_persistence
 -- rls-activate.sql — RLS 加固模式一键激活（幂等，可重复执行）
 --
 -- 运行方式（entrypoint.sh 在 RLS_ACTIVATE=true 时自动执行）：
---   psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
---        -v app_password="$CORPS_APP_PASSWORD" -f db/rls-activate.sql
+--   psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 -f db/rls-activate.sql
+--   口令独立：db/rls-set-app-password.sql 从环境变量注入（serverless 通道要求纯 SQL）
 --
 -- 内容：
 --   1. corps_app 最小权限运行时角色（NOBYPASSRLS）
@@ -6114,7 +6114,7 @@ ALTER TABLE ONLY public.yjs_persistence
 -- ─── 1. 运行时角色 ─────────────────────────────────────────────────────────
 SELECT 'CREATE ROLE corps_app LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS'
 WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'corps_app')\gexec
-ALTER ROLE corps_app WITH PASSWORD :'app_password';
+-- 口令不在本文件：serverless 通道要求纯 SQL，口令由 db/rls-set-app-password.sql 单独设置。
 
 -- ─── 2. 授权（含未来表的默认权限）─────────────────────────────────────────
 GRANT USAGE ON SCHEMA public TO corps_app;
@@ -38194,4 +38194,53 @@ CREATE POLICY p_agent_decision_loops_update ON public.agent_decision_loops FOR U
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.agent_decision_loops TO corps_app;
 
 \unrestrict WXQ8GjqEQe8Gw8ziuSxNeYeUKNWm8QQ3GidPm2wk8ucFZIMpxQFk8QgliAgXapO
+
+-- ─── 增量 2026-12-03：迁移 20261202000000_add_key_results_workspace_id /
+-- 20261203000000_add_ai_execution_plans ───
+
+-- key_results 补租户键（ADR-010 P 类豁免收编；迁移会从 objectives 回填并拒绝孤儿行）
+ALTER TABLE public.key_results ADD COLUMN workspace_id uuid;
+ALTER TABLE public.key_results ALTER COLUMN workspace_id SET NOT NULL;
+CREATE INDEX key_results_workspace_id_idx ON public.key_results USING btree (workspace_id);
+ALTER TABLE ONLY public.key_results
+    ADD CONSTRAINT key_results_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON UPDATE CASCADE ON DELETE CASCADE;
+
+-- ai_execution_plans：服务端持有的 AI 确认态（proposed → executing → executed/rejected）
+CREATE TABLE public.ai_execution_plans (
+    id uuid NOT NULL,
+    workspace_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    decision_id uuid,
+    status character varying(20) DEFAULT 'proposed'::character varying NOT NULL,
+    actions jsonb NOT NULL,
+    summary character varying(200),
+    reasoning character varying(1000),
+    result jsonb,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    executed_at timestamp with time zone
+);
+
+ALTER TABLE ONLY public.ai_execution_plans FORCE ROW LEVEL SECURITY;
+ALTER TABLE public.ai_execution_plans OWNER TO postgres;
+
+ALTER TABLE ONLY public.ai_execution_plans
+    ADD CONSTRAINT ai_execution_plans_pkey PRIMARY KEY (id);
+CREATE INDEX ai_execution_plans_workspace_id_status_idx ON public.ai_execution_plans USING btree (workspace_id, status);
+CREATE INDEX ai_execution_plans_user_id_created_at_idx ON public.ai_execution_plans USING btree (user_id, created_at);
+CREATE INDEX ai_execution_plans_decision_id_idx ON public.ai_execution_plans USING btree (decision_id);
+
+ALTER TABLE ONLY public.ai_execution_plans
+    ADD CONSTRAINT ai_execution_plans_workspace_id_fkey FOREIGN KEY (workspace_id) REFERENCES public.workspaces(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.ai_execution_plans
+    ADD CONSTRAINT ai_execution_plans_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
+ALTER TABLE ONLY public.ai_execution_plans
+    ADD CONSTRAINT ai_execution_plans_decision_id_fkey FOREIGN KEY (decision_id) REFERENCES public.decisions(id) ON DELETE SET NULL;
+
+ALTER TABLE public.ai_execution_plans ENABLE ROW LEVEL SECURITY;
+CREATE POLICY p_ai_execution_plans_delete ON public.ai_execution_plans FOR DELETE USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_ai_execution_plans_insert ON public.ai_execution_plans FOR INSERT WITH CHECK ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_ai_execution_plans_select ON public.ai_execution_plans FOR SELECT USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+CREATE POLICY p_ai_execution_plans_update ON public.ai_execution_plans FOR UPDATE USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid)) WITH CHECK ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
+GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.ai_execution_plans TO corps_app;
 

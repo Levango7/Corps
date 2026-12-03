@@ -19,6 +19,9 @@ describe("strict decision executor", () => {
         document: { create: mocks.documentCreate },
         task: { create: mocks.taskCreate },
         notification: { create: mocks.notificationCreate },
+        agentExecution: {
+          findFirst: vi.fn().mockResolvedValue({ id: "execution-1" }),
+        },
         member: { findFirst: vi.fn().mockResolvedValue({ userId: "member-1" }) },
       }),
     );
@@ -38,7 +41,7 @@ describe("strict decision executor", () => {
         assigneeId: "member-1",
       },
       { type: "notify", userId: "member-1", message: "跟进" },
-    ]);
+    ], { executionId: "execution-1" });
     expect(results.map((r) => (r.result as { id: string }).id)).toEqual([
       "doc-1",
       "task-1",
@@ -57,7 +60,7 @@ describe("strict decision executor", () => {
           priority: "high",
           dueDate: "not-a-date",
         },
-      ]),
+      ], { executionId: "execution-1" }),
     ).rejects.toThrow("无效的截止日期");
     expect(mocks.documentCreate).toHaveBeenCalledOnce();
     expect(mocks.taskCreate).not.toHaveBeenCalled();
