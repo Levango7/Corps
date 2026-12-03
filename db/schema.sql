@@ -2,7 +2,7 @@
 -- 生成时间: 2026-11-12（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261203000000_add_ai_execution_plans（108 表；新增 ai_execution_plans，key_results 补 workspace_id）
+-- 对应迁移: 20261203130000_ai_execution_plan_executing_lease（108 表；执行租约 + key_results 复合外键）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -38243,4 +38243,17 @@ CREATE POLICY p_ai_execution_plans_insert ON public.ai_execution_plans FOR INSER
 CREATE POLICY p_ai_execution_plans_select ON public.ai_execution_plans FOR SELECT USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
 CREATE POLICY p_ai_execution_plans_update ON public.ai_execution_plans FOR UPDATE USING ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid)) WITH CHECK ((workspace_id = (NULLIF(current_setting('app.workspace_id'::text, true), ''::text))::uuid));
 GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE public.ai_execution_plans TO corps_app;
+
+-- ─── 增量 2026-12-03：key_results 复合租户外键 ───
+CREATE UNIQUE INDEX objectives_id_workspace_id_key
+  ON public.objectives USING btree (id, workspace_id);
+ALTER TABLE ONLY public.key_results
+  ADD CONSTRAINT key_results_objective_workspace_id_fkey
+  FOREIGN KEY (objective_id, workspace_id)
+  REFERENCES public.objectives(id, workspace_id)
+  ON UPDATE CASCADE ON DELETE CASCADE;
+
+-- ─── 增量 2026-12-03：ai_execution_plans 执行租约 ───
+ALTER TABLE public.ai_execution_plans
+  ADD COLUMN executing_until timestamp with time zone;
 

@@ -135,7 +135,10 @@ async function ensureWriteAnchor(
     if (binding.leaseUntil.getTime() <= Date.now()) {
       return { ok: false, error: "执行租约已过期，拒绝继续写入" };
     }
-    const execution = await tx.agentExecution.findFirst({
+    // 用条件 UPDATE 触碰执行行：它会在事务内锁住该行，确保校验通过后到
+    // 业务写入提交前，不会发生“租约过期→被另一个 worker 接管”的竞争窗口。
+    // 条件同时钉住 workspace/actor/processing/精确租约；count=0 即非本次持有。
+    const touched = await tx.agentExecution.updateMany({
       where: {
         id: binding.executionId,
         workspaceId: wid,
@@ -147,9 +150,10 @@ async function ensureWriteAnchor(
           lt: new Date(binding.leaseUntil.getTime() + 1),
         },
       },
-      select: { id: true },
+      // 写回同一个租约值：不改变语义，只用于取得行锁并让条件更新生效。
+      data: { leaseUntil: binding.leaseUntil },
     });
-    if (!execution) {
+    if (touched.count !== 1) {
       return {
         ok: false,
         error: "执行计划不存在、不属于当前工作区，或已不在执行态",

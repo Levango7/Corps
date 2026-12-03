@@ -636,6 +636,13 @@ jobs:
       - run: npx prisma migrate deploy
         env:
           DATABASE_URL: postgresql://postgres:test@localhost:5432/corps_test
+      # 2026-12-03：在 migrate deploy 之后实跑 serverless 激活通道（与 psql 通道同文件）。
+      # 这条同时钉住执行顺序（先建表后激活）与 prisma db execute 兼容性。
+      - name: Verify RLS activation via Prisma db execute (serverless path)
+        working-directory: web
+        run: npx prisma db execute --file ../db/rls-activate.sql
+        env:
+          DATABASE_URL: postgresql://postgres:test@localhost:5432/corps_test
       # 幂等应用 RLS 加固（角色/FORCE/策略），与容器 entrypoint 的生产行为一致；
       # runner 自带 psql（与上方 rls-smoke 步骤同一前提）
       # 2026-12-02：激活与口令拆两步——db/rls-activate.sql 已纯 SQL 化（serverless

@@ -5,7 +5,7 @@ const mocks = vi.hoisted(() => ({
   documentCreate: vi.fn(),
   taskCreate: vi.fn(),
   notificationCreate: vi.fn(),
-  executionFindFirst: vi.fn(),
+  executionTouch: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({ runWithWorkspace: mocks.runWithWorkspace }));
@@ -23,12 +23,12 @@ describe("strict decision executor", () => {
         task: { create: mocks.taskCreate },
         notification: { create: mocks.notificationCreate },
         agentExecution: {
-          findFirst: mocks.executionFindFirst,
+          updateMany: mocks.executionTouch,
         },
         member: { findFirst: vi.fn().mockResolvedValue({ userId: "member-1" }) },
       }),
     );
-    mocks.executionFindFirst.mockResolvedValue({ id: "execution-1" });
+    mocks.executionTouch.mockResolvedValue({ count: 1 });
     mocks.documentCreate.mockResolvedValue({ id: "doc-1", title: "决策文档" });
     mocks.taskCreate.mockResolvedValue({ id: "task-1", title: "跟进" });
     mocks.notificationCreate.mockResolvedValue({ id: "notification-1" });
@@ -56,8 +56,8 @@ describe("strict decision executor", () => {
       "task-1",
       "notification-1",
     ]);
-    // 锚点条件必须钉住租户/actor/状态/精确租约；只 mock 返回非 null 不算通过。
-    expect(mocks.executionFindFirst).toHaveBeenCalledWith({
+    // 锚点条件必须钉住租户/actor/状态/精确租约；只 mock 返回 count=1 不算通过。
+    expect(mocks.executionTouch).toHaveBeenCalledWith({
       where: {
         id: "execution-1",
         workspaceId: "wid-1",
@@ -65,7 +65,7 @@ describe("strict decision executor", () => {
         status: "processing",
         leaseUntil: { gte: LEASE, lt: new Date(LEASE.getTime() + 1) },
       },
-      select: { id: true },
+      data: { leaseUntil: LEASE },
     });
   });
 

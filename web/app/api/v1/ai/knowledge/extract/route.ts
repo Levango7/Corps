@@ -101,7 +101,7 @@ async function fetchSourceContent(
         privileged || doc.authorId === userId || doc.visibility === "workspace";
       if (
         !directlyAllowed &&
-        !(await checkDocumentPermission(userId, sourceId, "view", wid, role))
+        !(await checkDocumentPermission(userId, sourceId, "view", wid, role, undefined, tx))
       ) {
         return null;
       }

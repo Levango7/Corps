@@ -143,6 +143,9 @@ E2E_REAL_AI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 \
 - 复用 A2 的 `20261201073000_allow_planning_status` 迁移与 30 分钟租约语义，本批不新增
   数据库迁移；执行列表继续隐藏 `planning` 占位。接管时同步刷新 `input`/`sources`，避免
   落库委托与本次模型输入不一致。
+- 私密复制护栏（2026-12-03）：绑定材料时，任务标题/描述与通知正文若与材料归一化后存在
+  ≥24 个连续非空白字符相同 → 422；决策文档允许引用材料。单测覆盖 24/23 字符边界、
+  空白差异绕过、通知与文档差异、无材料放行。
 - 本批 helper 单测 12/12（占位创建、幂等复用、跨 actor 拒绝、fresh 409、同 actor stale
   接管、其他成员过期占位拒绝、接管竞争失败、NULL 租约兼容、finalize 条件推进、占位丢失
   不覆盖、release 只删自己；并断言 takeover/finalize/release 的完整 where/data 条件），

@@ -34,6 +34,7 @@ import {
   EXECUTION_SOURCE_TYPES,
   loadExecutionSources,
 } from "@/lib/ai/execution/sources";
+import { assertNoPrivateCopy, PrivateCopyError } from "@/lib/ai/execution/private-copy";
 import {
   acquireExecutionClaim,
   EXECUTION_CLAIM_STATUS,
@@ -218,6 +219,8 @@ async function postAgentExecution(req: NextRequest) {
           }
         : action,
     );
+    // 确定性私密内容护栏：任务/通知不得出现材料原文的连续片段（决策文档引用不受限）。
+    assertNoPrivateCopy(actions, sourceBundle.privateContents);
     const resolvedActions = await runWithWorkspace(
       body.wid,
       async (tx) => {
@@ -256,6 +259,12 @@ async function postAgentExecution(req: NextRequest) {
       return NextResponse.json(
         { code: 409, message: apiMsg(req, "delegationConflict"), data: null },
         { status: 409 },
+      );
+    }
+    if (error instanceof PrivateCopyError) {
+      return NextResponse.json(
+        { code: 422, message: apiMsg(req, "executionPrivateCopy"), data: null },
+        { status: 422 },
       );
     }
     if (error instanceof ExecutionSourceError) {

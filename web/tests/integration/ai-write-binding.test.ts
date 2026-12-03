@@ -383,4 +383,28 @@ describe("AI 写路径 ③：归属、单次执行与过期", () => {
     const res = await patchOrchestrate(ctx.otherToken, { wid: ctx.otherWid, planId });
     expect(res.status).toBe(404);
   });
+
+  it("executing 租约过期 → 标 unknown 终态，不自动重试", async () => {
+    if (!prisma) throw new Error("Prisma 未初始化");
+    const planId = await seedPlan({
+      wid: ctx.wid,
+      userId: ctx.userId,
+      decisionId: ctx.decisionId,
+    });
+    await prisma.aiExecutionPlan.update({
+      where: { id: planId },
+      data: {
+        status: "executing",
+        executingUntil: new Date(Date.now() - 60_000),
+      },
+    });
+    const res = await patchOrchestrate(ctx.token, { wid: ctx.wid, planId });
+    expect(res.status).toBe(500);
+    const plan = await prisma.aiExecutionPlan.findUnique({
+      where: { id: planId },
+      select: { status: true, executingUntil: true },
+    });
+    expect(plan?.status).toBe("unknown");
+    expect(plan?.executingUntil).toBeNull();
+  });
 });
