@@ -256,4 +256,89 @@ suite("RLS 引擎级冒烟（corps_app 直连，AC-04 引擎断言）", () => {
     // 清理临时夹具（owner 不受 FORCE RLS 约束）
     await owner.$executeRawUnsafe(`DELETE FROM subscriptions WHERE id='${SUB_ID}'`);
   });
+
+  it("key_results：工作区级隔离（ADR-010 收编 2026-12-02，自可见 1 / 跨租户读写 0 / 裸连接 0）", async () => {
+    // 背景（2026-12-02 安全修复）：key_results 此前无 workspaceId 列、不在引擎层 RLS
+    // 保护范围（ADR-010 P 类豁免），只有"同事务内父表 objectives 策略拒绝会整体回滚"
+    // 这一层兜底；生产 RLS 未通电时兜底不成立，叠加 objectives/[oid]/key-results/[krid]
+    // 路由缺租户归属校验 ⇒ 跨租户改/删他人关键结果可达。
+    // 现已补 workspace_id + 四条策略，本用例在引擎层锚定该保护真实生效。
+    const OBJ_A = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+    const OBJ_B = "cccccccc-cccc-4ccc-8ccc-ccccccccccc2";
+    const KR_A = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
+    const KR_B = "dddddddd-dddd-4ddd-8ddd-ddddddddddd2";
+
+    // 幂等夹具：双租户各一条目标 + 关键结果（owner 超级用户不受 FORCE RLS 约束）
+    await owner.$executeRawUnsafe(
+      `insert into objectives (id, workspace_id, title, period)
+       values ('${OBJ_A}','${WA}','rls-smoke-a-objective','2026-Q4'),
+              ('${OBJ_B}','${WB}','rls-smoke-b-objective','2026-Q4')
+       on conflict (id) do nothing`,
+    );
+    await owner.$executeRawUnsafe(
+      `insert into key_results (id, objective_id, workspace_id, title, target_value)
+       values ('${KR_A}','${OBJ_A}','${WA}','smoke-a-key-result',100),
+              ('${KR_B}','${OBJ_B}','${WB}','smoke-b-key-result',100)
+       on conflict (id) do nothing`,
+    );
+
+    // ① 同租户 GUC（等价 runWithWorkspace(WA, …)）：本租户关键结果可见
+    await app.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SELECT set_config('app.workspace_id','',false), set_config('app.user_id','',false), set_config('app.auth_op','',false)`,
+      );
+      await tx.$executeRawUnsafe(
+        `SELECT set_config('app.workspace_id','${WA}',true), set_config('app.user_id','${UA}',true)`,
+      );
+      const rows = await tx.$queryRawUnsafe<{ c: number }[]>(
+        `SELECT count(*)::int AS c FROM key_results`,
+      );
+      expect(rows[0]!.c).toBe(1);
+    });
+
+    // ② 跨租户定向读：不可见
+    await app.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SELECT set_config('app.workspace_id','',false), set_config('app.user_id','',false), set_config('app.auth_op','',false)`,
+      );
+      await tx.$executeRawUnsafe(`SELECT set_config('app.workspace_id','${WA}',true)`);
+      const rows = await tx.$queryRawUnsafe<{ c: number }[]>(
+        `SELECT count(*)::int AS c FROM key_results WHERE workspace_id='${WB}'`,
+      );
+      expect(rows[0]!.c).toBe(0);
+    });
+
+    // ③ 跨租户写：UPDATE 与 DELETE 均影响 0 行
+    await app.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SELECT set_config('app.workspace_id','',false), set_config('app.user_id','',false), set_config('app.auth_op','',false)`,
+      );
+      await tx.$executeRawUnsafe(`SELECT set_config('app.workspace_id','${WA}',true)`);
+      const upd = await tx.$executeRawUnsafe(
+        `UPDATE key_results SET current_value=9999 WHERE workspace_id='${WB}'`,
+      );
+      expect(upd).toBe(0);
+      const del = await tx.$executeRawUnsafe(
+        `DELETE FROM key_results WHERE workspace_id='${WB}'`,
+      );
+      expect(del).toBe(0);
+    });
+
+    // ④ 未注入 app.workspace_id（等价加固模式下的裸查）：零可见
+    await app.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(
+        `SELECT set_config('app.workspace_id','',false), set_config('app.user_id','',false), set_config('app.auth_op','',false)`,
+      );
+      const rows = await tx.$queryRawUnsafe<{ c: number }[]>(
+        `SELECT count(*)::int AS c FROM key_results`,
+      );
+      expect(rows[0]!.c).toBe(0);
+    });
+
+    // 对照组：超级用户确认两条夹具行都在（证明上面 count=1 是 RLS 过滤而非数据缺失）
+    const nOwner = await owner.$queryRawUnsafe<{ c: number }[]>(
+      `SELECT count(*)::int AS c FROM key_results WHERE id IN ('${KR_A}','${KR_B}')`,
+    );
+    expect(nOwner[0]!.c).toBe(2);
+  });
 });

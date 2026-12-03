@@ -1,3 +1,4 @@
+import { wrapUntrusted, UNTRUSTED_SYSTEM_CLAUSE } from "./untrusted";
 // 多 Agent 协同 prompt 模板（方向 D）
 //
 // 提供两个 prompt 构造函数：
@@ -27,29 +28,26 @@ export interface AgentBrief {
  *
  * @param agents 参与协调的 Agent 列表
  * @param task 待分配的任务描述
- * @returns system prompt 字符串
+ * @returns 分层的 prompt：system（固定指令与输出契约）与 user（不可信的 Agent 列表与任务）
  */
-export function buildAgentCoordinationPrompt(agents: AgentBrief[], task: string): string {
+export function buildAgentCoordinationPrompt(
+  agents: AgentBrief[],
+  task: string,
+): { system: string; user: string } {
   const agentLines = agents
     .map((a) => `- ${a.name}（角色: ${a.role}，能力: ${a.capabilities.join(", ") || "通用"}）`)
     .join("\n");
 
-  return `你是多 Agent 协同协调器。分析任务并分配给各 Agent，每个子任务指定一个最合适的 Agent。
-
-## 可用 Agent
-
-${agentLines || "（无可用 Agent）"}
-
-## 待分配任务
-
-${task}
+  // 2026-12-02 起分层返回：Agent 名单（DB 内可编辑）与待分配任务（客户端输入）
+  // 都是不可信数据，进 user 段并包裹；system 段只留角色、输出契约与规则。
+  const system = `你是多 Agent 协同协调器。分析任务并分配给各 Agent，每个子任务指定一个最合适的 Agent。
 
 ## 输出 JSON 格式
 
 {
   "assignments": [
     {
-      "agentName": "Agent 名称（必须与上方列出的 Agent 名称一致）",
+      "agentName": "Agent 名称（必须与下方 Agent 列表中的名称一致）",
       "subtask": "分配给该 Agent 的子任务描述",
       "reason": "分配理由（说明为何该 Agent 适合此子任务）"
     }
@@ -77,7 +75,14 @@ ${task}
 
 ## 输出格式
 
-只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。`;
+只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` + UNTRUSTED_SYSTEM_CLAUSE;
+
+  const user = `## 可用 Agent\n\n${agentLines || "（无可用 Agent）"}\n\n## 待分配任务\n\n${task}`;
+
+  return {
+    system,
+    user: wrapUntrusted("Agent 列表与待分配任务", user),
+  };
 }
 
 /**
@@ -103,16 +108,11 @@ export function buildAgentResponsePrompt(
   agentRole: string,
   systemPrompt: string,
   message: string,
-): string {
-  return `你是 Agent「${agentName}」，角色为「${agentRole}」。
-
-## 你的专属系统提示词
-
-${systemPrompt || "（无专属提示词，按角色默认行为执行）"}
-
-## 接收到的消息
-
-${message}
+): { system: string; user: string } {
+  // 2026-12-02 起分层返回：专属提示词（DB 内可编辑的自由文本）与接收到的消息
+  // （客户端传入，或来自上一步 LLM 的输出）都是**不可信数据**，进 user 段并包裹；
+  // system 段只留角色、输出契约与规则。
+  const system = `你是 Agent「${agentName}」，角色为「${agentRole}」。
 
 ## 输出 JSON 格式
 
@@ -140,5 +140,16 @@ ${message}
 
 ## 输出格式
 
-只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。`;
+只返回单个合法 JSON 对象，可被 JSON.parse() 直接解析，不要包含 markdown 代码块标记或其他文字。` + UNTRUSTED_SYSTEM_CLAUSE;
+
+  const user =
+    `## 你的专属系统提示词\n\n` +
+    (systemPrompt || "（无专属提示词，按角色默认行为执行）") +
+    "\n\n## 接收到的消息\n\n" +
+    message;
+
+  return {
+    system,
+    user: wrapUntrusted("专属提示词与消息", user),
+  };
 }

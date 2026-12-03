@@ -186,7 +186,9 @@ async function postAiAgentsRespondById(req: NextRequest) {
         }
 
         // 7.2) 构建 prompt 并调用 LLM
-        const systemPrompt = buildAgentResponsePrompt(
+        // 2026-12-02：分层——system 段只留角色与输出契约；专属提示词与消息进 user 段
+        // 并被包裹为不可信数据（消息可能是客户端伪造，也可能是上一步 LLM 的输出）。
+        const promptParts = buildAgentResponsePrompt(
           agent.name,
           agent.role,
           agent.systemPrompt,
@@ -199,8 +201,8 @@ async function postAiAgentsRespondById(req: NextRequest) {
           const llmResult = await callLLM("agent-respond:generate", {}, (model, signal) =>
             generateText({
               model,
-              system: withCoT(systemPrompt, model),
-              prompt: `请基于你的角色和专长响应以上消息，返回 JSON。`,
+              system: withCoT(promptParts.system, model),
+              prompt: promptParts.user,
               abortSignal: signal,
             }),
           );

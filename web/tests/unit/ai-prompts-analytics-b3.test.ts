@@ -50,31 +50,39 @@ describe("agent-collaboration", () => {
     { name: "ReviewAgent", role: "代码评审", capabilities: [] },
   ];
 
-  it("协调器 prompt 列出 Agent 能力并约束分配数量", () => {
+  it("协调器 prompt 列出 Agent 能力并约束分配数量（分层：指令在 system，Agent 列表与任务在 user）", () => {
     const p = buildAgentCoordinationPrompt(agents, "实现登录模块");
-    expect(p).toContain("多 Agent 协同协调器");
-    expect(p).toContain("- CodeAgent（角色: 代码生成，能力: TypeScript, 测试）");
+    expect(p.system).toContain("多 Agent 协同协调器");
+    expect(p.system).toContain("最多 2 个分配项");
+    expect(p.system).toContain('"assignments"');
+    // Agent 列表与待分配任务属不可信数据，进 user 段并包裹（2026-12-02）
+    expect(p.user).toContain("- CodeAgent（角色: 代码生成，能力: TypeScript, 测试）");
     // 空能力回退“通用”
-    expect(p).toContain("- ReviewAgent（角色: 代码评审，能力: 通用）");
-    expect(p).toContain("## 待分配任务\n\n实现登录模块");
-    expect(p).toContain("最多 2 个分配项");
-    expect(p).toContain('"assignments"');
+    expect(p.user).toContain("- ReviewAgent（角色: 代码评审，能力: 通用）");
+    expect(p.user).toContain("## 待分配任务\n\n实现登录模块");
+    expect(p.user).toContain("BEGIN UNTRUSTED DATA");
   });
 
-  it("无可用 Agent 走占位分支且上限回退 5", () => {
+  it("无可用 Agent 走占位分支且上限回退 5（分层：占位在 user，上限在 system）", () => {
     const p = buildAgentCoordinationPrompt([], "-empty-");
-    expect(p).toContain("（无可用 Agent）");
-    expect(p).toContain("最多 5 个分配项");
+    expect(p.user).toContain("（无可用 Agent）");
+    expect(p.system).toContain("最多 5 个分配项");
+    // 2026-12-02 注入隔离：Agent 列表与任务不再进 system 段
+    expect(p.system).not.toContain("无可用 Agent");
   });
 
-  it("响应 prompt 注入角色、专属提示词与消息", () => {
+  it("响应 prompt 注入角色、专属提示词与消息（分层：角色在 system，专属提示词与消息在 user）", () => {
     const p = buildAgentResponsePrompt("CodeAgent", "代码生成", "只写 TypeScript", "写登录表单");
-    expect(p.startsWith("你是 Agent「CodeAgent」，角色为「代码生成」。")).toBe(true);
-    expect(p).toContain("## 你的专属系统提示词\n\n只写 TypeScript");
-    expect(p).toContain("## 接收到的消息\n\n写登录表单");
-    expect(p).toContain('"handoff"');
+    expect(p.system.startsWith("你是 Agent「CodeAgent」，角色为「代码生成」。")).toBe(true);
+    expect(p.system).toContain('"handoff"');
+    // 专属提示词与消息属不可信数据，进 user 段并包裹
+    expect(p.user).toContain("## 你的专属系统提示词\n\n只写 TypeScript");
+    expect(p.user).toContain("## 接收到的消息\n\n写登录表单");
+    expect(p.user).toContain("BEGIN UNTRUSTED DATA");
+    // system 段不得含可编辑的自由文本
+    expect(p.system).not.toContain("只写 TypeScript");
     // 空专属提示词走默认分支
-    expect(buildAgentResponsePrompt("A", "R", "", "M")).toContain(
+    expect(buildAgentResponsePrompt("A", "R", "", "M").user).toContain(
       "（无专属提示词，按角色默认行为执行）",
     );
   });

@@ -26,7 +26,7 @@ import { withUsageTracking } from "@/lib/ai/usage-middleware";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import {
-  buildDecisionAssistantSystemPrompt,
+  buildDecisionAssistantPrompt,
   buildDecisionAssistantUserPrompt,
   type DecisionContext,
 } from "@/lib/ai/prompts/decision-assistant";
@@ -259,12 +259,18 @@ async function postAiDecisionAssistant(req: NextRequest) {
     );
 
     // 7) LLM 生成决策分析（非流式，withUsageTracking 包装记录用量）
+    // 2026-12-02 注入隔离：system 只留固定指令与输出契约；工作区上下文（任务标题、
+    // 决策 markdown）进 user 段并包裹为不可信数据。
+    const promptParts = buildDecisionAssistantPrompt(workspaceContext);
     const generateFn = async () => {
       const llmResult = await callLLM("decision-assistant:generate", {}, (model, signal) =>
         generateText({
           model,
-          system: withCoT(buildDecisionAssistantSystemPrompt(workspaceContext), model),
-          prompt: buildDecisionAssistantUserPrompt(body.question, body.context),
+          system: withCoT(promptParts.system, model),
+          prompt:
+            promptParts.user +
+            "\n\n" +
+            buildDecisionAssistantUserPrompt(body.question, body.context),
           abortSignal: signal,
         }),
       );

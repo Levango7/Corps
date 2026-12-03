@@ -34,7 +34,7 @@
 
 | 标段条文号 | 参数/品目要求 | 实现位置（repo file:line） | 能力编号 | 证据编号 | 状态 |
 | --- | --- | --- | --- | --- | --- |
-| （格式示例行，非承诺，不入正式响应） | 租户隔离 | `db/rls-activate.sql`（81 表 ENABLE+FORCE+策略；编号出处见 COMPLIANCE-MAPPING-v0 §A 安全计算环境行） | C-01 | E-01 | 以 COMPLIANCE-MAPPING-v0 为准 |
+| （格式示例行，非承诺，不入正式响应） | 租户隔离 | `db/rls-activate.sql`（89 表 ENABLE+FORCE+策略；编号出处见 COMPLIANCE-MAPPING-v0 §A 安全计算环境行） | C-01 | E-01 | 以 COMPLIANCE-MAPPING-v0 为准 |
 | | | | | | |
 
 说明：示例行仅演示「条文 → 实现 → 能力 → 证据 → 状态」的填表口径；正式响应表以具体标段条文为行，能力/证据编号只引用不新编。

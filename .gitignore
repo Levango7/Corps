@@ -112,3 +112,4 @@ deploy/.env.prod*
 
 # Tauri 打包资源里的运行时上传目录（内容为本地测试上传残留，不应入库）
 desktop/src-tauri/resources/standalone/uploads/
+.vercel

@@ -29,6 +29,7 @@ import { cleanJsonResponse } from "@/lib/ai/orchestrator";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { checkRateLimit } from "@/lib/rate-limit";
 import { buildKnowledgeExtractPrompt } from "@/lib/ai/prompts/knowledge-extract";
+import { resolveDecisionAnchor } from "@/lib/ai/decision-binding";
 import { apiMsg } from "@/lib/api-messages";
 import { authFailure } from "@/lib/auth-response";
 import { requirePermission } from "@/lib/permissions";
@@ -38,6 +39,11 @@ const schema = z.object({
   wid: z.string().uuid(),
   sourceType: z.enum(["document", "meeting", "chat", "task"]),
   sourceId: z.string().uuid(),
+  /**
+   * 决策锚点（2026-12-02）：知识抽取会**直接写库**（知识节点/边），属 AI 写操作，
+   * 必须绑定一条已存在的决策——否则事后无法回答"这条知识依据哪条决策沉淀"。
+   */
+  decisionId: z.string().uuid(),
 });
 
 /** 合法节点类型白名单 */
@@ -191,7 +197,9 @@ async function postAiKnowledgeExtract(req: NextRequest) {
   if (!userId) return unauthorizedResponse(req);
 
   // 2) AI 服务配置检查
-  if (!isAiConfigured()) return aiNotConfiguredResponse(req);
+  //    2026-12-02：挪到 body 校验之后——"服务端有没有配 AI"与"请求本身合不合法"
+  //    是两件事。先答后者会让无 key 环境（含 CI）永远看不到参数校验分支，
+  //    例如缺 decisionId 只会得到 503 而不是本该有的 400。
 
   // 3) 速率限制：每分钟 5 次
   const limited = await checkRateLimit(req, "ai-knowledge-extract", {
@@ -204,6 +212,8 @@ async function postAiKnowledgeExtract(req: NextRequest) {
   let body: z.infer<typeof schema>;
   try {
     body = schema.parse(await req.json());
+    // AI 配置检查放在参数校验之后（见步骤 2 的说明）
+    if (!isAiConfigured()) return aiNotConfiguredResponse(req);
   } catch (e) {
     const quotaGuard = aiQuotaExceededResponse(req, e);
     if (quotaGuard) return quotaGuard;
@@ -237,6 +247,25 @@ async function postAiKnowledgeExtract(req: NextRequest) {
   const denied = await requirePermission(ctx, "ai", "create", req);
   if (denied) return denied;
 
+  // 5.5) 决策锚点校验（2026-12-02）：本端点会把 AI 产物**直接写进知识图谱**，
+  //      属 AI 写操作，必须绑定一条属于本工作区的决策（纵深防御：同事务内查，
+  //      跨租户不可见）。校验失败 → 403，不写任何图谱。
+  const anchor = await runWithWorkspace(
+    body.wid,
+    (tx) => resolveDecisionAnchor(body.wid, body.decisionId, tx),
+    ctx.payload.sub,
+  );
+  if (!anchor.ok) {
+    return NextResponse.json(
+      {
+        code: 403,
+        message: apiMsg(req, anchor.code === "missing" ? "aiWriteRequiresDecision" : "aiDecisionInvalid"),
+        data: null,
+      },
+      { status: 403 },
+    );
+  }
+
   // 6) 读取源内容 + AI 提取 + 写入图谱
   try {
     // 6.1) 在 RLS 事务内读取源内容
@@ -258,7 +287,8 @@ async function postAiKnowledgeExtract(req: NextRequest) {
     }
 
     // 6.2) AI 提取（非流式，withUsageTracking 包装）
-    const systemPrompt = buildKnowledgeExtractPrompt(body.sourceType, sourceContent);
+    // 2026-12-02：分层——system 只留固定指令与输出契约，源内容进 user 段并包裹为不可信数据
+    const promptParts = buildKnowledgeExtractPrompt(body.sourceType, sourceContent);
 
     const extractResult = await withUsageTracking(
       {
@@ -271,8 +301,8 @@ async function postAiKnowledgeExtract(req: NextRequest) {
         const llmResult = await callLLM("knowledge-extract:generate", {}, (model, signal) =>
           generateText({
             model,
-            system: withCoT(systemPrompt, model),
-            prompt: "请提取上述内容中的知识点并输出 JSON。",
+            system: withCoT(promptParts.system, model),
+            prompt: promptParts.user,
             abortSignal: signal,
           }),
         );
@@ -330,6 +360,8 @@ async function postAiKnowledgeExtract(req: NextRequest) {
                 content: node.content,
                 sourceType: body.sourceType,
                 sourceId: body.sourceId,
+                // 决策锚点写进 metadata（与既有 metadata 合并，不覆盖）
+                metadata: { decisionId: body.decisionId },
               },
               select: { id: true, type: true, label: true, content: true },
             });
@@ -345,6 +377,8 @@ async function postAiKnowledgeExtract(req: NextRequest) {
                 content: node.content,
                 sourceType: body.sourceType,
                 sourceId: body.sourceId,
+                // 决策锚点：知识节点的产出挂在哪条决策下（可追溯）
+                metadata: { decisionId: body.decisionId },
               },
               select: { id: true, type: true, label: true, content: true },
             });

@@ -11,7 +11,7 @@ import {
 } from "@/lib/ai/prompts/daily-briefing";
 import { buildDailyReportSystemPrompt, buildUserPrompt } from "@/lib/ai/prompts/daily-report";
 import {
-  buildDecisionAssistantSystemPrompt,
+  buildDecisionAssistantPrompt,
   buildDecisionAssistantUserPrompt,
   type DecisionContext,
 } from "@/lib/ai/prompts/decision-assistant";
@@ -128,34 +128,39 @@ describe("decision-assistant", () => {
     progress: { totalTasks: 10, completedTasks: 4, inProgressTasks: 3, blockedTasks: 1 },
   };
 
-  it("system prompt 注入进度、任务与决策摘要", () => {
-    const p = buildDecisionAssistantSystemPrompt(base);
-    expect(p).toContain("决策辅助助手");
-    expect(p).toContain("总计 10 个任务，已完成 4，进行中 3，阻塞 1");
-    expect(p).toContain("- [in_progress/high] 接口联调");
-    expect(p).toContain("- 技术选型（2026-09-01）：采用 PostgreSQL");
-    expect(p).toContain('"historicalRefs"');
-    expect(p).toContain('"optionIndex"');
+  it("system prompt 注入进度、任务与决策摘要（分层：指令在 system，上下文在 user）", () => {
+    // 2026-12-02 注入隔离：工作区上下文不再进 system 段
+    const p = buildDecisionAssistantPrompt(base);
+    expect(p.system).toContain("决策辅助助手");
+    expect(p.system).toContain('"historicalRefs"');
+    expect(p.system).toContain('"optionIndex"');
+    // 上下文进 user 段，且被包裹为不可信数据
+    expect(p.user).toContain("总计 10 个任务，已完成 4，进行中 3，阻塞 1");
+    expect(p.user).toContain("- [in_progress/high] 接口联调");
+    expect(p.user).toContain("- 技术选型（2026-09-01）：采用 PostgreSQL");
+    expect(p.user).toContain("BEGIN UNTRUSTED DATA");
+    // system 段不得含工作区内容
+    expect(p.system).not.toContain("接口联调");
   });
 
   it("空任务/空决策走占位分支", () => {
-    const p = buildDecisionAssistantSystemPrompt({
+    const p = buildDecisionAssistantPrompt({
       tasks: [],
       decisions: [],
       progress: { totalTasks: 0, completedTasks: 0, inProgressTasks: 0, blockedTasks: 0 },
     });
-    expect(p).toContain("（暂无任务）");
-    expect(p).toContain("（暂无历史决策）");
-    expect(p).toContain("总计 0 个任务，已完成 0，进行中 0，阻塞 0");
+    expect(p.user).toContain("（暂无任务）");
+    expect(p.user).toContain("（暂无历史决策）");
+    expect(p.user).toContain("总计 0 个任务，已完成 0，进行中 0，阻塞 0");
   });
 
   it("历史决策 markdown 截取前 200 字符", () => {
-    const p = buildDecisionAssistantSystemPrompt({
+    const p = buildDecisionAssistantPrompt({
       ...base,
       decisions: [{ taskTitle: "长决策", markdown: "x".repeat(300), createdAt: "2026-09-02" }],
     });
-    expect(p).toContain("x".repeat(200));
-    expect(p).not.toContain("x".repeat(201));
+    expect(p.user).toContain("x".repeat(200));
+    expect(p.user).not.toContain("x".repeat(201));
   });
 
   it("user prompt 拼接决策问题，可选拓展背景", () => {

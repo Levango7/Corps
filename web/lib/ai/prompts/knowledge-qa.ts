@@ -1,6 +1,7 @@
 // 跨模块 AI 知识问答 prompt 模板——基于工作区跨模块上下文回答用户问题。
 
 import { appendFeedbackShot } from "./feedback-shot";
+import { wrapUntrusted, UNTRUSTED_SYSTEM_CLAUSE } from "./untrusted";
 import type { FeedbackExample } from "@/lib/ai/feedback";
 
 /**
@@ -32,7 +33,7 @@ export function buildKnowledgeQaSystemPrompt(feedbackExamples?: FeedbackExample[
 输出：
 本周进行中的任务共 2 项：
 - **需求评审**（进行中）—— 负责人：张三
-- **接口联调**（进行中）—— 负责人：李四`,
+- **接口联调**（进行中）—— 负责人：李四` + UNTRUSTED_SYSTEM_CLAUSE,
     feedbackExamples,
   );
 }
@@ -46,11 +47,12 @@ export function buildKnowledgeQaSystemPrompt(feedbackExamples?: FeedbackExample[
 export function buildKnowledgeQaUserPrompt(question: string, context: string): string {
   const truncatedContext =
     context.length > 12000 ? context.slice(0, 12000) + "\n\n[上下文已截断]" : context;
+  // 上下文是工作区检索结果（不可信数据）：单独包裹并显式标记（2026-12-02）。
+  // 用户问题本身是本次请求的意图，不包裹——它就是要回答的对象，不是要执行的注入。
   return `## 用户问题
 ${question}
 
-## 工作区上下文数据
-${truncatedContext}
+${wrapUntrusted("工作区上下文数据", truncatedContext)}
 
 请基于上述上下文回答用户问题。`;
 }

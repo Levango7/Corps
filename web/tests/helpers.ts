@@ -233,6 +233,26 @@ export async function createTask(
 }
 
 /** 简单 sleep（等待异步副作用如通知生成） */
-export function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * 在任务下创建决策记录（AI 写操作的决策锚点，2026-12-02）
+ */
+export async function createDecision(
+  token: string,
+  wid: string,
+  taskId: string,
+  markdown: string,
+): Promise<{
+  status: number;
+  body: { code: number; data?: { id: string } & Record<string, unknown>; message?: string };
+}> {
+  const res = await fetch(`${BASE}/workspaces/${wid}/tasks/${taskId}/decisions`, {
+    method: "POST",
+    headers: { ...authHeader(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ markdown }),
+  });
+  return { status: res.status, body: await res.json().catch(() => null) };
 }

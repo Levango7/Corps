@@ -109,7 +109,7 @@ corps 解决的正是这个问题——**讨论结论自动落位成任务与决
 
 | 优势项 | 证据来源 | 竞争壁垒 |
 |--------|----------|----------|
-| 引擎层多租户隔离（RLS） | ADR-001/006、db/rls-activate.sql（81 表 ENABLE+FORCE、272 条策略）、corps_app NOBYPASSRLS | Trello/Linear 无此能力 |
+| 引擎层多租户隔离（RLS） | ADR-001/006、db/rls-activate.sql（89 表 ENABLE+FORCE、302 条策略）、corps_app NOBYPASSRLS | Trello/Linear 无此能力 |
 | 设计系统完备 | DESIGN.md（272行）、design-tokens.css（286行）、prototype/index.html（1668行） | Calm Precision 设计语言独特 |
 | 决策记录差异化 | SPEC.md AC-10（版本留痕+双向回链）、decisions+decision_versions 双表设计 | 竞品均无原生态支持 |
 | 认证基础设施 | Better Auth 1.3.28 + scrypt + 15min/7d JWT轮换 | TS原生认证 |

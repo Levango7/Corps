@@ -258,6 +258,11 @@ rm -f /tmp/corps-prod.env
 试点若给多个团队用，这是一条需要先处置的安全项（建 `corps_app`（NOBYPASSRLS）+ 跑
 `rls-activate.sql` + 把 `DATABASE_URL` 换成该角色），**我没有在生产库上执行任何 DDL**。
 
+> **2026-12-02 更新**：上述阻塞已解除——`db/rls-activate.sql` 已改造为纯 SQL，
+> serverless 形态可用 `prisma db execute --file db/rls-activate.sql` 激活（口令独立成
+> `db/rls-set-app-password.sql`），操作手册 `docs/runbook-rls-activation.md`。
+> 但**该实例是否已执行激活仍待业主确认**，本节读数（2026-10-21 实测）在此之前有效。
+
 **限制二**：WAW 是跨租户查询。在一个**已加固**的实例上，应用角色
 （`corps_app`，NOBYPASSRLS）查不到别的租户的行，WAW 会恒为 0——
 这类查询必须用 `BYPASSRLS` 的运营连接（当前 Vercel 的 `neondb_owner` 正好是），

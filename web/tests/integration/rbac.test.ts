@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
-import { BASE, registerUser, inviteMember, authHeader, createTask } from "../helpers";
+import { BASE, registerUser, inviteMember, authHeader, createTask, createDecision } from "../helpers";
 
 /**
  * RBAC 权限集成测试
@@ -34,6 +34,8 @@ interface TestFixture {
   viewer: { user: { id: string; email: string }; accessToken: string };
   outsider: { user: { id: string; email: string }; accessToken: string; workspace: { id: string } };
   wid: string;
+  /** 决策锚点（AI 写操作必须绑定一条已存在的决策，2026-12-02） */
+  decisionId: string;
 }
 
 let fixture: TestFixture;
@@ -175,7 +177,25 @@ beforeAll(async () => {
       workspace: outsider.workspace,
     },
     wid: owner.workspace.id,
+    decisionId: "",
   };
+
+  // 决策锚点（AI 写操作必须绑定一条已存在的决策，2026-12-02）：
+  // owner 建一条任务并在任务下建一条决策，作为 fixture 的决策引用。
+  const anchorTask = await createTask(owner.accessToken, owner.workspace.id, {
+    title: "RBAC 决策锚点任务",
+    status: "todo",
+    priority: "medium",
+  });
+  expect(anchorTask.status).toBe(201);
+  const anchorDecision = await createDecision(
+    owner.accessToken,
+    owner.workspace.id,
+    anchorTask.body.data!.id,
+    "## 决策\n\nRBAC 夹具的决策锚点。",
+  );
+  expect(anchorDecision.status).toBe(201);
+  fixture.decisionId = anchorDecision.body.data!.id;
 });
 
 describe("RBAC: 邀请成员权限", () => {
@@ -516,10 +536,26 @@ describe("RBAC: viewer 不能经 AI 落位绕过只读", () => {
         toolName: "create_task",
         args: { title: "viewer 不该经 AI 建成的任务" },
         workspaceId: fixture.wid,
+        // 带合法决策锚点 ⇒ 403 只能来自权限矩阵（而不是缺决策）
+        decisionId: fixture.decisionId,
       }),
     });
     // 收紧为 403：ai/tools/execute/route.ts 对 create_task 判 requirePermission("tasks","create")，
     // viewer 仅 "r" → 403；写策略 choke point（POST 非自助路径）同为 403。
+    expect(res.status).toBe(403);
+  });
+
+  it("member 经 ai/tools/execute 不带决策锚点返回 403（AI 写操作必须绑定决策）", async () => {
+    const res = await fetch(`${BASE}/ai/tools/execute`, {
+      method: "POST",
+      headers: { ...authHeader(fixture.member.accessToken), "Content-Type": "application/json" },
+      body: JSON.stringify({
+        toolName: "create_task",
+        args: { title: "不该建成的任务" },
+        workspaceId: fixture.wid,
+      }),
+    });
+    // 2026-12-02：AI 写操作无决策引用即被拒（aiWriteRequiresDecision）
     expect(res.status).toBe(403);
   });
 
@@ -531,12 +567,14 @@ describe("RBAC: viewer 不能经 AI 落位绕过只读", () => {
         toolName: "create_task",
         args: { title: "member 应可经 AI 落位的任务" },
         workspaceId: fixture.wid,
+        // 决策锚点（2026-12-02）：AI 写操作必须绑定一条已存在的决策
+        decisionId: fixture.decisionId,
       }),
     });
     expect(res.status, "member 不该被 403").toBe(200);
   });
 
-  it("viewer 经 ai/orchestrate 落位 createTask 返回 403", async () => {
+  it("viewer 经 ai/orchestrate 无服务端方案即返回 403（客户端动作不被接受）", async () => {
     const res = await fetch(`${BASE}/ai/orchestrate`, {
       method: "PATCH",
       headers: { ...authHeader(fixture.viewer.accessToken), "Content-Type": "application/json" },
@@ -557,7 +595,10 @@ describe("RBAC: viewer 不能经 AI 落位绕过只读", () => {
     expect(res.status).toBe(403);
   });
 
-  it("member 经 ai/orchestrate 不被鉴权拦截（无 AI key 时到 503，说明已过权限门禁）", async () => {
+  it("member 经 ai/orchestrate 也必须引用服务端持有的方案（无 planId → 403）", async () => {
+    // 2026-12-02 契约变更：PATCH 不再接受客户端提交的 actions，必须引用服务端
+    // 落库的方案（planId）。因此"member 不被鉴权拦截"这条断言改由
+    // tests/integration/ai-write-binding.test.ts 用真实 planId 覆盖。
     const res = await fetch(`${BASE}/ai/orchestrate`, {
       method: "PATCH",
       headers: { ...authHeader(fixture.member.accessToken), "Content-Type": "application/json" },
@@ -566,14 +607,13 @@ describe("RBAC: viewer 不能经 AI 落位绕过只读", () => {
         actions: [
           {
             type: "createTask",
-            title: "member 应通过鉴权段的联动任务",
+            title: "member 不该能直接提交的动作",
             description: "",
             priority: "medium",
           },
         ],
       }),
     });
-    // 断言的是"权限段没拦住"：403 才是回归；后续 503（无 key）/200（有 key）都不算失败
-    expect(res.status, `member 不该被 403，实际 ${res.status}`).not.toBe(403);
+    expect(res.status, "无 planId 的执行必须被拒").toBe(403);
   });
 });
