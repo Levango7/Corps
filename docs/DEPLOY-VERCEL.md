@@ -130,7 +130,7 @@ psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
 两点注意：
 
 - `rls-activate.sql` 建的 `corps_app` 是 `NOBYPASSRLS` 角色，脚本同时给全部租户表加 `ENABLE + FORCE ROW LEVEL SECURITY`（FORCE 的意义正是堵表 owner 的旁路）。激活后若继续用 owner 连接串，未设置 `app.*` GUC 的查询会**静默返回空集**而不是全集 —— `lib/payments/types.ts:69`、`stripe-provider.ts:144`、`billing/portal/route.ts:22` 记录的三类历史缺陷就是这个形态（订阅查不到 → 恒 400）。
-- **未跑激活脚本时线上是什么状态**：整个迁移目录里只有一张表把 RLS 写进了迁移 —— `web/prisma/migrations/20260912000002_add_temporary_grants/migration.sql:31-52`，对 `temporary_grants` 做 `ENABLE + FORCE ROW LEVEL SECURITY` 并建 4 条策略（策略读 `app.workspace_id`，另给 `app.auth_op='cron'` 开了口子）。其余租户表的 ENABLE/FORCE 与策略**只存在于 `db/rls-activate.sql`**（该脚本按清单动态下发，不是在迁移里逐表写死），`prisma migrate deploy` 不会带来它们。所以只用 Neon owner 连接串部署时，租户隔离实际依赖应用层的 `workspaceId` 过滤；别因为 ADR/巡检报告里记着"89 张受保护表 / 302 条策略"就认为线上已经通电 —— 那组数字是 `scripts/check_rls_exemptions.py:144-151` **静态解析 `db/rls-activate.sql` 文本**得出的，证明的是"脚本会建这些策略"，不证明"目标库执行过这个脚本"。要在具体库上确认，得直接查数据库状态（`pg_class.relrowsecurity` / `relforcerowsecurity` 与 `pg_policies`）。
+- **未跑激活脚本时线上是什么状态**：整个迁移目录里只有一张表把 RLS 写进了迁移 —— `web/prisma/migrations/20260912000002_add_temporary_grants/migration.sql:31-52`，对 `temporary_grants` 做 `ENABLE + FORCE ROW LEVEL SECURITY` 并建 4 条策略（策略读 `app.workspace_id`，另给 `app.auth_op='cron'` 开了口子）。其余租户表的 ENABLE/FORCE 与策略**只存在于 `db/rls-activate.sql`**（该脚本按清单动态下发，不是在迁移里逐表写死），`prisma migrate deploy` 不会带来它们。所以只用 Neon owner 连接串部署时，租户隔离实际依赖应用层的 `workspaceId` 过滤；别因为 ADR/巡检报告里记着"91 张受保护表 / 309 条策略"就认为线上已经通电 —— 那组数字是 `scripts/check_rls_exemptions.py:144-151` **静态解析 `db/rls-activate.sql` 文本**得出的，证明的是"脚本会建这些策略"，不证明"目标库执行过这个脚本"。要在具体库上确认，得直接查数据库状态（`pg_class.relrowsecurity` / `relforcerowsecurity` 与 `pg_policies`）。
 
 那条确认命令已经落成脚本，不要再手敲（手敲容易漏掉 FORCE，也容易把"ENABLE 了但没策略"
 当成通电）：
