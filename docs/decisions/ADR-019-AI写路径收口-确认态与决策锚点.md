@@ -106,10 +106,11 @@
   更新既有知识节点时 `metadata` 与旧值合并，不再整列覆盖。
 - **Agent 身份不进 system**：`buildAgentResponsePrompt` 的 Agent 名称/角色来自 DB（创建者可编辑），
   与专属提示词、消息一起移入 user 段并包裹；system 只留固定输出契约与规则。
-- **残余边界**：prompt 隔离仍是提示词层约束，不是确定性内容检查；`wrapUntrusted` 不转义
-  结束标记，模型仍可能被精心构造的内容影响。集成测试在属主连接下运行，RLS 断言有限；
-  hardened CI 腿才真正以 `corps_app` 验证引擎层策略。key_results 迁移在业务表上
-  `ADD COLUMN + UPDATE + SET NOT NULL` 会持 ACCESS EXCLUSIVE 锁，大表需按维护窗口执行。
+- **残余边界**：prompt 隔离仍是提示词层约束，不是确定性内容检查；`wrapUntrusted` 已转义
+  内容自带的区块边界标记（防止提前闭合），但不能阻止模型被其它精心构造的措辞影响。
+  集成测试在属主连接下运行，RLS 断言有限；hardened CI 腿才真正以 `corps_app` 验证引擎层策略。
+  key_results 迁移在业务表上 `ADD COLUMN + UPDATE + SET NOT NULL` 会持 ACCESS EXCLUSIVE 锁，
+  大表需按维护窗口执行。
 
 ## 后果
 
