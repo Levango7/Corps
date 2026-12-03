@@ -522,12 +522,13 @@ async function patchAiOrchestrate(req: NextRequest) {
           }),
         ctx.payload.sub,
       ).catch(() => ({ count: 0 }));
-      if (recorded.count === 1) {
+      if (recorded.count === 1 && results) {
         return NextResponse.json({
           code: 200,
-          data: { success: true, results: results ?? [] },
+          data: { success: true, results },
         });
       }
+      // 即使终态已补登记，结果对象丢失时也不能返回 200——调用方无法确认落位产物。
       return NextResponse.json(
         { code: 500, message: apiMsg(req, "aiPlanExecutionUnknown"), data: null },
         { status: 500 },
