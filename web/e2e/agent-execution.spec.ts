@@ -12,6 +12,12 @@ test("决策执行：纯空白委托不能开始", async ({ page }) => {
   await expect(page.getByRole("button", { name: "开始执行", exact: true })).toBeDisabled();
   await page.getByLabel("委托指令").fill("   ");
   await expect(page.getByRole("button", { name: "开始执行", exact: true })).toBeDisabled();
+
+  await page.getByRole("link", { name: "决策驾驶舱", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "决策驾驶舱", exact: true })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(page.getByText("还没有可聚合的执行记录。", { exact: true }).first()).toBeVisible();
 });
 
 test.describe("真实决策执行", () => {
