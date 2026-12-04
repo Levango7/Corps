@@ -9,7 +9,7 @@ info:
     row for that workspace, then runs all tenant queries inside a transaction with
     app.workspace_id / app.user_id set (RLS binds at engine level in hardened
     deployments — see db/schema.sql).
-    Coverage: this contract declares 305 paths (updated 2026-11-30). The service also
+    Coverage: this contract declares 306 paths (updated 2026-12-05). The service also
     exposes additional routes that are not yet documented here; the authoritative
     gap list and its drift guard live in scripts/check_api_contract.py and
     scripts/api-contract-baseline.txt. New routes must be added here, or explicitly
@@ -10419,6 +10419,31 @@ paths:
           $ref: '#/components/responses/InternalError'
         '502':
           description: Model output could not be parsed into a valid execution plan
+  /api/v1/ai/execution/overview:
+    get:
+      tags: [ai]
+      summary: Get the workspace decision cockpit overview
+      description: >-
+        Aggregates up to the 100 most recent visible executions (planning
+        placeholders excluded). owner/admin see the whole workspace; every other
+        role sees only executions they created. Returns execution status totals,
+        task completion/overdue/blocked/unassigned totals, an 8-week UTC
+        Monday-based trend, tasks needing attention and recent executions. Only
+        task facts are aggregated; document bodies, material bodies, notification
+        bodies and the owner note text are not returned (recent items only expose
+        hasHumanNote).
+      operationId: getAgentExecutionOverview
+      parameters:
+        - $ref: '#/components/parameters/WidQuery'
+      responses:
+        '200':
+          description: Workspace-level decision cockpit aggregate
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /api/v1/ai/execution/{id}:
     get:
       tags: [ai]

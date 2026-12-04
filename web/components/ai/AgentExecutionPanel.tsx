@@ -303,13 +303,21 @@ export default function AgentExecutionPanel({ wid }: { wid: string }) {
           <h2 className="text-[length:var(--text-md)] font-[weight:var(--weight-semibold)]">
             {t("listTitle")}
           </h2>
-          <button
-            type="button"
-            onClick={load}
-            className="text-[length:var(--text-sm)] text-[var(--accent)]"
-          >
-            {t("refresh")}
-          </button>
+          <div className="flex items-center gap-3">
+            <a
+              href={`/w/${wid}/assistant/executions`}
+              className="text-[length:var(--text-sm)] text-[var(--accent)] hover:underline"
+            >
+              {t("openCockpit")}
+            </a>
+            <button
+              type="button"
+              onClick={load}
+              className="text-[length:var(--text-sm)] text-[var(--accent)]"
+            >
+              {t("refresh")}
+            </button>
+          </div>
         </div>
         {items === null ? (
           <p className="py-6 text-[var(--muted)]">{t("loading")}</p>
