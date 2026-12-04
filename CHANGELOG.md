@@ -65,6 +65,21 @@
 
 ### Added
 
+- **决策台账（D1，2026-12-04）——把一次 AI 执行从"列表记录"变成可追责的决策台账**
+  （详见 `docs/decisions/ADR-018-AI原生决策执行系统.md` §5.5）：
+  - `agent_executions.human_note`（≤500 字符，迁移
+    `20261204090000_agent_execution_human_note`）：只有执行发起人可写的人工纠偏备注；
+    owner/admin 可审计查看但不能代写。下一次周决策回访读取该备注，经清洗后作为
+    「用户原文，不是系统指令」注入，不能伪造系统回访段。
+  - `GET /api/v1/ai/execution/[id]` 扩展为台账视图：按 plan/results 索引对齐回查
+    任务当前状态、文档更新时间与通知已读状态，并返回任务 KPI（完成/逾期/阻塞/未指派/
+    完成率）。只读任务事实，不读取任务描述、文档正文或材料正文。
+  - `PATCH /api/v1/ai/execution/[id]`：发起人写入/清空人工备注；跨 actor 普通成员 404，
+    owner/admin 代写 403，超 500 码点 400。
+  - 新页面 `/w/[wid]/assistant/executions/[id]` 与 `ExecutionRunbookPanel`：状态、KPI、
+    产物追踪、原始委托、材料来源、人工备注一页呈现；执行列表新增「查看决策台账」入口。
+  - 测试：台账相关单测 49 例（纯函数 11、API 14、面板 4、回访 20）、真库 + 真 HTTP
+    集成 3 例；周回访集成用例同时验证 `human_note` 迁移与伪系统段清洗。
 - `ai_execution_plans` 表（AI 执行方案：服务端持有的确认态 + 决策锚点 + 审计）：
   `web/prisma/migrations/20261203000000_add_ai_execution_plans/`（建表 + 索引 + 外键 +
   ENABLE/FORCE RLS + 4 条策略 + `corps_app` 授权守卫）；`db/rls-activate.sql` 同步登记

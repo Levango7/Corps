@@ -370,6 +370,12 @@ export default function AgentExecutionPanel({ wid }: { wid: string }) {
                 <div className="mt-2 flex flex-wrap items-center gap-3 text-[length:var(--text-xs)] text-[var(--muted)]">
                   <span>{t("tokens", { input: item.inputTokens, output: item.outputTokens })}</span>
                   <span>{new Date(item.createdAt).toLocaleString()}</span>
+                  <a
+                    href={`/w/${wid}/assistant/executions/${item.id}`}
+                    className="text-[var(--accent)] hover:underline"
+                  >
+                    {t("openRunbook")}
+                  </a>
                   {item.status === "done" && (
                     <button
                       type="button"

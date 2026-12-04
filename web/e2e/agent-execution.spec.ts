@@ -53,6 +53,33 @@ test.describe("真实决策执行", () => {
       fullPage: true,
     });
 
+    // 决策台账：从执行列表进入，验证 KPI/产物追踪真实上屏，并保存人工备注后刷新回读。
+    await execution.getByRole("link", { name: "查看决策台账", exact: true }).click();
+    await expect(page).toHaveURL(/\/assistant\/executions\/[0-9a-f-]{36}/i, {
+      timeout: 15_000,
+    });
+    await expect(page.getByRole("heading", { name: "决策台账", exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(page.getByText("任务 KPI", { exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "打开任务", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "打开文档", exact: true })).toBeVisible();
+    const note = page.getByLabel("人工纠偏备注");
+    await note.fill("E2E 人工备注：下周复核预算口径");
+    await page.getByRole("button", { name: "保存备注", exact: true }).click();
+    await expect(page.getByText("备注已保存", { exact: true })).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.reload();
+    await expect(page.getByLabel("人工纠偏备注")).toHaveValue("E2E 人工备注：下周复核预算口径", {
+      timeout: 20_000,
+    });
+    await page.screenshot({
+      path: testInfo.outputPath("agent-execution-runbook.png"),
+      fullPage: true,
+    });
+
+    await page.goto(`/w/${wid}/assistant`);
     await execution.getByRole("link", { name: "决策文档", exact: true }).click();
     await expect(page).toHaveURL(/\/documents\/[0-9a-f-]{36}/i, { timeout: 15_000 });
     await expect(page.getByRole("textbox", { name: "文档标题" })).toHaveValue(/支付系统复盘决策/, {

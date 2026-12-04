@@ -10432,13 +10432,60 @@ paths:
         - $ref: '#/components/parameters/WidQuery'
       responses:
         '200':
-          description: Execution detail including plan, result artifact ids, tokens and status
+          description: >-
+            Execution detail including plan, result artifact ids, tokens, status,
+            plus a live runbook trace and task KPI. Trace joins read only task
+            status fields, document title/update time and notification read state
+            when the notification is visible to the viewer (recipient-scoped RLS);
+            the existing plan/results audit fields remain available.
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/Unauthorized'
         '404':
           description: Execution not found, not in this workspace, or not visible to this non-admin actor
+        '500':
+          $ref: '#/components/responses/InternalError'
+    patch:
+      tags: [ai]
+      summary: Update the execution owner's human correction note
+      description: >-
+        Body { wid, humanNote }. Only the execution owner (actorId) with ai:update
+        permission may write the note; viewers are read-only and owner/admin can
+        read it for audit but cannot write on someone else's behalf. An empty or
+        whitespace-only note clears the column. Notes are capped at 500 Unicode
+        code points; the next weekly follow-up reads the note as untrusted user
+        text. The response returns the stored value.
+      operationId: updateAgentExecutionNote
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [wid, humanNote]
+              properties:
+                wid: { type: string, format: uuid }
+                humanNote:
+                  type: string
+                  maxLength: 500
+                  description: Empty string clears the note.
+      responses:
+        '200':
+          description: Stored note; data.humanNote is null after clearing
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          description: Execution not found or not visible to this actor
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/execution/{id}/rollback:

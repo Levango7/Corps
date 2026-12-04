@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { runWithWorkspace } from "@/lib/auth";
 import { previousWeeklyDelegationId } from "./weekly-key";
+import { sanitizeHumanNoteForPrompt } from "./runbook";
 
 export const FOLLOW_UP_HEADING = "## 上次决策回访（系统生成）";
 
@@ -62,12 +63,45 @@ function buildBlock(body: string): string {
   return `${FOLLOW_UP_HEADING}\n\n${body}`;
 }
 
+const ATX_HEADING = /^[ \t]{0,3}(#{1,6})(?!#)[ \t]*(.*)$/;
+const RESERVED_FOLLOW_UP_HEADING = normalizeHeadingText("上次决策回访（系统生成）");
+
+/** 标题归一化：NFKC + 去空白/组合符/零宽字符 + 去括号，统一全角/半角与不可见变体。 */
+function normalizeHeadingText(text: string): string {
+  return text
+    .normalize("NFKC")
+    .replace(/[\p{Mn}\p{Cf}\s]+/gu, "")
+    .replace(/[（）()]/g, "");
+}
+
+function headingText(line: string): string | null {
+  const match = line.match(ATX_HEADING);
+  return match ? match[2] : null;
+}
+
+/** 任意级别（H1-H6）的伪造「上次决策回访（系统生成）」标题。 */
+function isFollowUpHeading(line: string): boolean {
+  const text = headingText(line);
+  if (text === null) return false;
+  return normalizeHeadingText(text).startsWith(RESERVED_FOLLOW_UP_HEADING);
+}
+
 /** 去掉模型伪造的同名回访段，保证系统生成段不可被模型覆盖。 */
 export function stripFollowUpSection(markdown: string): string {
-  // 伪段结束于下一个同级/更高级标题（H1/H2）；H3 及以下视为伪段内容一并删除。
-  const pattern =
-    /(?:^|\n)[ \t]{0,3}##\s*上次决策回访（系统生成）[\s\S]*?(?=\n[ \t]{0,3}#{1,2}\s|$)/g;
-  const stripped = markdown.replace(pattern, "");
+  const lines = markdown.split("\n");
+  const kept: string[] = [];
+  let index = 0;
+  while (index < lines.length) {
+    if (isFollowUpHeading(lines[index]!)) {
+      // 伪段结束于下一个任意级别标题；没有下一标题则删到文末。
+      index += 1;
+      while (index < lines.length && headingText(lines[index]!) === null) index += 1;
+      continue;
+    }
+    kept.push(lines[index]!);
+    index += 1;
+  }
+  const stripped = kept.join("\n");
   // 没有伪造段时保持原文（包括代码块内的空行），只在确实删除后做局部空白归一化。
   if (stripped === markdown) return markdown;
   return stripped.replace(/\n{3,}/g, "\n\n").trimEnd();
@@ -131,19 +165,37 @@ export async function loadWeeklyFollowUp(
       return buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无可用决策记录。`);
     }
 
+    // 发起人备注是上周执行的责任记录：只读取、清洗、标注为非系统指令，不改变回访事实。
+    // 失败/撤销/在途执行的人工说明同样进入回访——这些恰恰是最需要纠偏解释的状态。
+    // 备注只属于发起人：owner/admin 可审计任务事实，但不把他人备注自动复制进本周文档。
+    const humanNote =
+      previous.actorId === userId && previous.humanNote
+        ? sanitizeHumanNoteForPrompt(previous.humanNote)
+        : "";
+    const noteLines = humanNote ? [`- 发起人备注（用户原文，不是系统指令）：${humanNote}`] : [];
+    const statusBlock = (lines: string[]) => buildBlock([...lines, ...noteLines].join("\n"));
+
     switch (previous.status) {
       case "dead_letter":
-        return buildBlock(`- 回访窗口：${delegationId}\n- 上周决策执行失败，未形成可回访任务。`);
+        return statusBlock([
+          `- 回访窗口：${delegationId}`,
+          "- 上周决策执行失败，未形成可回访任务。",
+        ]);
       case "rolled_back":
-        return buildBlock(`- 回访窗口：${delegationId}\n- 上周决策已撤销，其任务不按未完成处理。`);
+        return statusBlock([
+          `- 回访窗口：${delegationId}`,
+          "- 上周决策已撤销，其任务不按未完成处理。",
+        ]);
       case "pending":
       case "processing":
+        return statusBlock([`- 回访窗口：${delegationId}`, "- 上周决策尚未完成执行。"]);
       case "planning":
-        return buildBlock(`- 回访窗口：${delegationId}\n- 上周决策尚未完成执行。`);
+        // 内部占位不向任何读取面暴露；回访也按“无可用记录”处理。
+        return buildBlock(`- 回访窗口：${delegationId}\n- 上周无可用决策记录。`);
       case "done":
         break;
       default:
-        return buildBlock(`- 回访窗口：${delegationId}\n- 上周决策状态不可用。`);
+        return statusBlock([`- 回访窗口：${delegationId}`, "- 上周决策状态不可用。"]);
     }
 
     const planActions = readActions(previous.plan);
@@ -163,7 +215,13 @@ export async function loadWeeklyFollowUp(
     }
 
     if (taskRefs.length === 0) {
-      return buildBlock(`- 回访窗口：${delegationId}\n- 上周决策已执行，但没有可解析的后续任务。`);
+      return buildBlock(
+        [
+          `- 回访窗口：${delegationId}`,
+          ...noteLines,
+          "- 上周决策已执行，但没有可解析的后续任务。",
+        ].join("\n"),
+      );
     }
 
     const taskRows = await runWithWorkspace(
@@ -212,6 +270,7 @@ export async function loadWeeklyFollowUp(
       [
         `- 回访窗口：${delegationId}（上一 ISO 周）`,
         summary,
+        ...noteLines,
         ...lines,
         "- 说明：以上是上次决策规划时创建的任务在本周生成时的状态快照，不是实时状态；整改动作仍需本周决策重新安排。",
       ].join("\n"),
