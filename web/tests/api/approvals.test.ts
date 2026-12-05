@@ -170,7 +170,14 @@ describe("模板 CRUD", () => {
       headers: auth(ownerToken),
       body: JSON.stringify({
         name: "仅指定审批人模板",
-        nodes: [{ name: "仅指定审批人", order: 0, approverRole: null, approverUserId: "u-1" }],
+        nodes: [
+          {
+            name: "仅指定审批人",
+            order: 0,
+            approverRole: null,
+            approverUserId: "8f2b9c1e-3d4a-4c5b-9e6f-1234567890ab",
+          },
+        ],
       }),
     });
     const json = await res.json();
@@ -186,7 +193,14 @@ describe("模板 CRUD", () => {
       method: "PATCH",
       headers: auth(ownerToken),
       body: JSON.stringify({
-        nodes: [{ name: "仅指定审批人", order: 0, approverRole: null, approverUserId: "u-1" }],
+        nodes: [
+          {
+            name: "仅指定审批人",
+            order: 0,
+            approverRole: null,
+            approverUserId: "8f2b9c1e-3d4a-4c5b-9e6f-1234567890ab",
+          },
+        ],
       }),
     });
     const json = await res.json();

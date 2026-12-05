@@ -276,7 +276,7 @@ async function postApprovalsInstances(
             errors: [
               {
                 path: ["nodes", "approverRole"],
-                message: `approverRole 必须是 owner/admin/member 之一：${invalidRoles.join(", ")}`,
+                message: `approverRole must be one of owner/admin/member, got: ${invalidRoles.join(", ")}`,
               },
             ],
           },
