@@ -163,6 +163,38 @@ describe("模板 CRUD", () => {
     expect(json.data.nodes[0].approverRole).toBe("member");
   });
 
+  // UI「只指定审批人、不选角色」时提交的是 null（而非 undefined）——schema 用 nullish 接住。
+  it("POST /templates 带 approverRole: null + approverUserId 返回 201", async () => {
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates`, {
+      method: "POST",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        name: "仅指定审批人模板",
+        nodes: [{ name: "仅指定审批人", order: 0, approverRole: null, approverUserId: "u-1" }],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(201);
+    expect(json.code).toBe(201);
+    expect(json.data.nodes[0].approverRole).toBeNull();
+  });
+
+  it("PATCH /templates/{tid} 带 approverRole: null + approverUserId 返回 200", async () => {
+    const created = await createTemplate(ownerToken, otherUserId);
+    const { data } = await created.json();
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates/${data.id}`, {
+      method: "PATCH",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        nodes: [{ name: "仅指定审批人", order: 0, approverRole: null, approverUserId: "u-1" }],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.code).toBe(200);
+    expect(json.data.nodes[0].approverRole).toBeNull();
+  });
+
   // ── 模板权限统一到矩阵（OPEN-DECISIONS 2026-10-26 A-2，2026-12-06 业主裁决）──
   // otherToken 是 wid 里的 member（inviteMember 默认角色）。
   it("member 可 PATCH /templates/{tid} → 200（此前 owner/admin ad-hoc 判断会 403）", async () => {

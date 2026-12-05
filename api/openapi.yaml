@@ -7006,7 +7006,7 @@ paths:
     post:
       tags: [approvals]
       summary: Create (submit) an approval instance
-      description: Nodes snapshot uses ApprovalNode entries (approverRole or approverUserId, name, order, mode sequential/parallel/countersign, requiredCount for countersign).
+      description: Nodes snapshot uses ApprovalNode entries (approverRole or approverUserId, name, order, mode sequential/parallel/countersign, requiredCount for countersign). When the instance is derived from a workflow, every workflow `actions[].config.approverRole` must also be one of the ApprovalNode enum values (owner/admin/member); any other value is rejected with 400.
       operationId: createApprovalInstance
       parameters:
         - $ref: '#/components/parameters/Wid'

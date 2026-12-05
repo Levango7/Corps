@@ -10,7 +10,8 @@ import { withRed } from "@/lib/red-metrics";
 const approvalNodeSchema = z.object({
   // 与 templates/route.ts 同源：只允许工作区角色，viewer 有意排除（approvals 域只有 r）。
   // 依据：docs/decisions/OPEN-DECISIONS.md 2026-10-26 条（2026-12-06 收窄）。
-  approverRole: z.enum(["owner", "admin", "member"]).optional(),
+  // nullish：UI 未选角色时提交 null（PATCH 会把 nodes 整体重校），见 templates/route.ts 同款说明。
+  approverRole: z.enum(["owner", "admin", "member"]).nullish(),
   approverUserId: z.string().optional(),
   name: z.string().min(1).max(200),
   order: z.number().int().min(0),
