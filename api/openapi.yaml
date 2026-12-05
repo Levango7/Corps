@@ -9,7 +9,7 @@ info:
     row for that workspace, then runs all tenant queries inside a transaction with
     app.workspace_id / app.user_id set (RLS binds at engine level in hardened
     deployments — see db/schema.sql).
-    Coverage: this contract declares 306 paths (updated 2026-12-05). The service also
+    Coverage: this contract declares 307 paths (updated 2026-12-06). The service also
     exposes additional routes that are not yet documented here; the authoritative
     gap list and its drift guard live in scripts/check_api_contract.py and
     scripts/api-contract-baseline.txt. New routes must be added here, or explicitly
@@ -10464,7 +10464,12 @@ paths:
             plus a live runbook trace and task KPI. Trace joins read only task
             status fields, document title/update time and notification read state
             when the notification is visible to the viewer (recipient-scoped RLS);
-            the existing plan/results audit fields remain available.
+            the existing plan/results audit fields remain available. The response
+            also includes the append-only correction history (last 50 entries),
+            canCorrectTasks (completed execution + tasks:update), canReassignTasks
+            (owner/admin only) and correctionAssignees (workspace members eligible
+            for reassignment, capped at 200; only returned when canReassignTasks
+            is true).
         '400':
           $ref: '#/components/responses/BadRequest'
         '401':
@@ -10513,6 +10518,82 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '404':
           description: Execution not found or not visible to this actor
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ai/execution/{id}/corrections:
+    post:
+      tags: [ai]
+      summary: Apply a human correction to a follow-up task
+      description: >-
+        D3 human correction: reassign, reschedule or close a follow-up task
+        created by a completed execution. The execution must be status done and
+        the task must be one of its successful createTask results. Reassign is
+        owner/admin only and must target a workspace member; reschedule/close
+        require tasks:update. expectedUpdatedAt is a millisecond-precision
+        optimistic lock: if the task changed since the runbook was read, the
+        request returns 409 and no audit entry is appended. The task write,
+        in-app reassignment notification and append-only execution correction
+        log (max 50 entries) commit in one transaction; agent_executions is
+        written through the cron RLS escape hatch. A human click is the approval;
+        the AI never calls this endpoint automatically. Requests are limited to
+        10 per operator per minute.
+      operationId: createAgentExecutionCorrection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [wid, taskId, action, reason, expectedUpdatedAt, assigneeId]
+                  properties:
+                    wid: { type: string, format: uuid }
+                    taskId: { type: string, format: uuid }
+                    action: { type: string, enum: [reassign] }
+                    assigneeId: { type: string, format: uuid }
+                    reason: { type: string, maxLength: 300 }
+                    expectedUpdatedAt: { type: string, format: date-time }
+                - type: object
+                  required: [wid, taskId, action, reason, expectedUpdatedAt, dueDate]
+                  properties:
+                    wid: { type: string, format: uuid }
+                    taskId: { type: string, format: uuid }
+                    action: { type: string, enum: [reschedule] }
+                    dueDate:
+                      type: string
+                      format: date-time
+                      nullable: true
+                      description: Null clears the due date.
+                    reason: { type: string, maxLength: 300 }
+                    expectedUpdatedAt: { type: string, format: date-time }
+                - type: object
+                  required: [wid, taskId, action, reason, expectedUpdatedAt]
+                  properties:
+                    wid: { type: string, format: uuid }
+                    taskId: { type: string, format: uuid }
+                    action: { type: string, enum: [close] }
+                    reason: { type: string, maxLength: 300 }
+                    expectedUpdatedAt: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Correction applied; returns the audit entry with before/after snapshots
+        '400':
+          description: Invalid body, blank reason, task not created by this execution, or assignee not a member
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          description: Missing tasks:update, or non-owner/admin attempted reassign
+        '404':
+          description: Execution or task not found in this workspace
+        '409':
+          description: Execution not done, task already completed, or expectedUpdatedAt is stale
+        '429':
+          $ref: '#/components/responses/RateLimited'
         '500':
           $ref: '#/components/responses/InternalError'
   /api/v1/ai/execution/{id}/rollback:

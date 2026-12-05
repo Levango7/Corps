@@ -2691,6 +2691,8 @@ model AgentExecution {
   lastError     String?   @map("last_error") @db.Text
   /// 发起人的人工纠偏备注；只有 actor 可写，周回访会读取并清洗后注入。
   humanNote     String?   @map("human_note") @db.VarChar(500)
+  /// 人工纠偏审计（改派/改期/关闭），只追加；与后续任务更新同事务。
+  corrections   Json      @default("[]") @db.JsonB
   inputTokens   Int       @default(0) @map("input_tokens")
   outputTokens  Int       @default(0) @map("output_tokens")
   createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz

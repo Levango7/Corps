@@ -83,6 +83,26 @@ export const API_MESSAGES = {
     zh: "决策不存在或不属于当前工作区",
     en: "Decision not found in this workspace",
   },
+  aiExecutionNotFound: {
+    zh: "AI 执行记录不存在",
+    en: "AI execution not found",
+  },
+  aiCorrectionNotAllowed: {
+    zh: "只有已完成的执行才能做人工纠偏",
+    en: "Only completed executions can be corrected",
+  },
+  aiCorrectionTargetInvalid: {
+    zh: "该任务不是本次执行创建的后续任务",
+    en: "This task was not created by this execution",
+  },
+  aiCorrectionTaskClosed: {
+    zh: "已完成的任务不能再纠偏",
+    en: "Completed tasks cannot be corrected",
+  },
+  aiCorrectionReasonRequired: {
+    zh: "请填写纠偏原因",
+    en: "A correction reason is required",
+  },
   timerAlreadyRunning: {
     zh: "已有正在进行的计时，请先停止",
     en: "A timer is already running; please stop it first",
@@ -422,6 +442,10 @@ export const API_MESSAGES = {
   optimisticLockConflict: {
     zh: "决策已被他人更新，请刷新后重试",
     en: "The decision has been updated by someone else. Please refresh and retry",
+  },
+  taskOptimisticLockConflict: {
+    zh: "任务已被他人更新，请刷新台账后重试",
+    en: "The task has been updated by someone else. Refresh the runbook and retry",
   },
 
   /* ── 用户状态 ── */
