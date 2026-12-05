@@ -2702,6 +2702,8 @@ model AgentExecution {
   @@unique([workspaceId, delegationId])
   @@index([status, nextAttemptAt])
   @@index([leaseUntil])
+  @@index([workspaceId, createdAt])
+  @@index([workspaceId, actorId, createdAt])
   @@map("agent_executions")
 }
 

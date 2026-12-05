@@ -1,8 +1,8 @@
 -- corps 数据库 schema（由 pg_dump --schema-only 生成 + RLS 层来自 rls-activate.sql）
--- 生成时间: 2026-12-04（pg_dump 18.6，--no-owner --no-privileges --no-policies；
+-- 生成时间: 2026-12-05（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261204090000_agent_execution_human_note（110 表；含 #425 交付 webhook/reconcile 两表、main 执行租约/复合外键与决策台账人工备注）
+-- 对应迁移: 20261205090000_agent_execution_overview_indexes（110 表；含 #425 交付 webhook/reconcile 两表、main 执行租约/复合外键、决策台账人工备注与驾驶舱窗口索引）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -38258,6 +38258,8 @@ ALTER TABLE ONLY public.agent_executions
     ADD CONSTRAINT agent_executions_pkey PRIMARY KEY (id);
 CREATE INDEX agent_executions_lease_until_idx ON public.agent_executions USING btree (lease_until);
 CREATE INDEX agent_executions_status_next_attempt_at_idx ON public.agent_executions USING btree (status, next_attempt_at);
+CREATE INDEX agent_executions_workspace_id_actor_id_created_at_idx ON public.agent_executions USING btree (workspace_id, actor_id, created_at DESC);
+CREATE INDEX agent_executions_workspace_id_created_at_idx ON public.agent_executions USING btree (workspace_id, created_at DESC);
 CREATE UNIQUE INDEX agent_executions_workspace_id_delegation_id_key ON public.agent_executions USING btree (workspace_id, delegation_id);
 
 ALTER TABLE ONLY public.agent_executions

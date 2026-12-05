@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildExecutionOverview, type OverviewExecutionRow } from "@/lib/ai/execution/overview";
+import {
+  buildExecutionOverview,
+  overviewWindowStart,
+  type OverviewExecutionRow,
+} from "@/lib/ai/execution/overview";
 import type { RunbookTaskRow } from "@/lib/ai/execution/runbook";
 
 const now = new Date("2026-12-04T12:00:00.000Z");
@@ -35,6 +39,31 @@ function execution(
 }
 
 describe("decision cockpit overview", () => {
+  it("8 周窗口起点是当前周之前的第 7 个 UTC 周一", () => {
+    expect(overviewWindowStart(now)).toEqual(new Date("2026-10-12T00:00:00.000Z"));
+    expect(overviewWindowStart(now, 1)).toEqual(new Date("2026-11-30T00:00:00.000Z"));
+  });
+
+  it("truncated 标记透传到 totals", () => {
+    expect(
+      buildExecutionOverview({
+        executions: [],
+        tasks: [],
+        members: [],
+        now,
+        truncated: true,
+      }).totals.truncated,
+    ).toBe(true);
+    expect(
+      buildExecutionOverview({
+        executions: [],
+        tasks: [],
+        members: [],
+        now,
+      }).totals.truncated,
+    ).toBe(false);
+  });
+
   const executions: OverviewExecutionRow[] = [
     execution({
       id: "e-current",
@@ -126,6 +155,7 @@ describe("decision cockpit overview", () => {
       rolledBack: 1,
       pending: 1,
       weekly: 4,
+      truncated: false,
     });
     expect(overview.tasks).toEqual({
       tasks: 3,

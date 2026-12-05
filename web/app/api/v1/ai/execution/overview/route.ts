@@ -7,7 +7,11 @@ import { apiMsg } from "@/lib/api-messages";
 import { withRed } from "@/lib/red-metrics";
 import { EXECUTION_CLAIM_STATUS } from "@/lib/ai/execution/claim";
 import { readPlannedActions, readResultArtifactIds } from "@/lib/ai/execution/runbook";
-import { OVERVIEW_MAX_EXECUTIONS, buildExecutionOverview } from "@/lib/ai/execution/overview";
+import {
+  OVERVIEW_MAX_EXECUTIONS,
+  buildExecutionOverview,
+  overviewWindowStart,
+} from "@/lib/ai/execution/overview";
 
 function uniqueIds(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter((value): value is string => Boolean(value)))];
@@ -36,19 +40,23 @@ async function getExecutionOverview(req: NextRequest) {
   }
   if (!ctx.ok) return authFailure(ctx, req);
   const isPrivileged = ctx.member.role === "owner" || ctx.member.role === "admin";
+  const now = new Date();
+  const windowStart = overviewWindowStart(now);
 
   const data = await runWithWorkspace(
     wid,
     async (tx) => {
-      // 最多 100 条最近执行；不要无界扫描整工作区历史。普通成员只能聚合自己发起的。
-      const executions = await tx.agentExecution.findMany({
+      // 先按 8 周时间窗过滤，再分桶：不能先截最近 N 条，否则窗口内更早周会被静默清零。
+      // 多取 1 条用于判定上限截断；普通成员只能聚合自己发起的。
+      const rows = await tx.agentExecution.findMany({
         where: {
           workspaceId: wid,
           status: { not: EXECUTION_CLAIM_STATUS },
+          createdAt: { gte: windowStart },
           ...(isPrivileged ? {} : { actorId: ctx.payload.sub }),
         },
         orderBy: { createdAt: "desc" },
-        take: OVERVIEW_MAX_EXECUTIONS,
+        take: OVERVIEW_MAX_EXECUTIONS + 1,
         select: {
           id: true,
           delegationId: true,
@@ -60,6 +68,8 @@ async function getExecutionOverview(req: NextRequest) {
           finishedAt: true,
         },
       });
+      const truncated = rows.length > OVERVIEW_MAX_EXECUTIONS;
+      const executions = truncated ? rows.slice(0, OVERVIEW_MAX_EXECUTIONS) : rows;
 
       const taskIds: string[] = [];
       for (const execution of executions) {
@@ -105,6 +115,8 @@ async function getExecutionOverview(req: NextRequest) {
           userId: member.userId,
           name: member.user?.name ?? null,
         })),
+        now,
+        truncated,
       });
     },
     userId,

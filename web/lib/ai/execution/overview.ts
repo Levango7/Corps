@@ -11,10 +11,20 @@ import { WEEK_MS, weeklyDelegationId } from "./weekly-key";
  *   · 周桶按 UTC 周一（与 weeklyDelegationId 同一口径），固定返回最近 N 周，空周也保留。
  */
 
-export const OVERVIEW_MAX_EXECUTIONS = 100;
+export const OVERVIEW_MAX_EXECUTIONS = 500;
 export const OVERVIEW_WEEKS = 8;
 export const OVERVIEW_ATTENTION_LIMIT = 20;
 export const OVERVIEW_RECENT_LIMIT = 10;
+
+/**
+ * 8 周窗口起点（UTC 周一 00:00）。API 必须先按 createdAt 过滤再分桶，
+ * 否则「先截 100 条再分周」会让窗口内更早的周被静默显示为 0。
+ */
+export function overviewWindowStart(now = new Date(), weeks = OVERVIEW_WEEKS): Date {
+  const span = Math.max(1, weeks);
+  const key = weeklyDelegationId(new Date(now.getTime() - (span - 1) * WEEK_MS));
+  return new Date(`${key.slice("weekly-".length)}T00:00:00.000Z`);
+}
 
 export interface OverviewExecutionRow {
   id: string;
@@ -73,6 +83,8 @@ export interface OverviewTotals {
   rolledBack: number;
   pending: number;
   weekly: number;
+  /** 窗口内执行数超过查询上限，totals/trend 只覆盖最近的一部分。 */
+  truncated: boolean;
 }
 
 export interface OverviewTaskTotals {
@@ -126,6 +138,7 @@ export function buildExecutionOverview(input: {
   weeks?: number;
   attentionLimit?: number;
   recentLimit?: number;
+  truncated?: boolean;
 }): ExecutionOverview {
   const now = input.now ?? new Date();
   const weekCount = input.weeks ?? OVERVIEW_WEEKS;
@@ -154,6 +167,7 @@ export function buildExecutionOverview(input: {
     rolledBack: 0,
     pending: 0,
     weekly: 0,
+    truncated: input.truncated ?? false,
   };
   const taskTotals: OverviewTaskTotals = {
     tasks: 0,

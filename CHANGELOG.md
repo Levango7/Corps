@@ -65,17 +65,28 @@
 
 ### Added
 
+- **D2.1 驾驶舱窗口修正（2026-12-05）——先按时间窗过滤再分周桶**：
+  - `overviewWindowStart` 计算最近 8 个 UTC 周一的窗口起点；API 在 Prisma 查询加
+    `createdAt >= 窗口起点`，窗口内最多 500 条，修复“先截 100 条再分周”导致窗口内
+    较早周被静默显示为 0 的问题。超过 500 条时 `totals.truncated=true`，UI 明确提示。
+  - 迁移 `20261205090000_agent_execution_overview_indexes` 补
+    `(workspace_id, created_at)` 与 `(workspace_id, actor_id, created_at)` 索引，
+    避免窗口查询按工作区扫全历史再排序。
+  - 真库 + 真 HTTP 3 例：owner 窗口起点边界/planning/10 周旧执行排除/敏感哨兵；
+    普通成员只看到自己发起的执行；跨工作区 token 被拒（成员资格分支由路由单测覆盖）。
+  - 测试：窗口/truncated 纯函数 2 例、overview API 8 例、面板 4 例、真库 3 例；
+    `score_maturity` 随 OpenAPI 306 path 更新。
 - **工作区决策驾驶舱（D2，2026-12-05）——把单次执行台账提升为跨执行总览**
   （详见 `docs/decisions/ADR-018-AI原生决策执行系统.md` §5.6）：
   - 新页面 `/w/[wid]/assistant/executions`：执行状态与任务 KPI、近 8 周完成趋势、
     需关注任务（阻塞/逾期/未指派，带台账与任务下钻）、最近执行与人工备注标记；执行
     列表新增「决策驾驶舱」入口。
-  - `GET /api/v1/ai/execution/overview?wid=`：最多聚合最近 100 条可见执行，`planning`
-    排除；owner/admin 全工作区、普通成员仅自己。只聚合任务事实，不返回备注原文、文档
-    正文、通知正文或材料正文；plan/results 仅用于提取摘要与任务 ID，不进入响应。
+  - `GET /api/v1/ai/execution/overview?wid=`：最近 8 周、窗口内最多 500 条可见执行，
+    `planning` 排除；owner/admin 全工作区、普通成员仅自己。只聚合任务事实，不返回备注
+    原文、文档正文、通知正文或材料正文；plan/results 仅用于提取摘要与任务 ID，不进入响应。
   - 周趋势按 UTC 周一开始的 ISO 周固定 8 桶；需关注按阻塞 > 逾期 > 未指派排序、任务
     去重、最多 20 条。本批只读，不含改派/改期/关闭写操作。
-  - 测试：新增聚合纯函数 4 例、overview API 7 例、面板 3 例、真库 + 真 HTTP 2 例；
+  - 测试：新增聚合纯函数 4 例、overview API 7 例、面板 3 例、真库 + 真 HTTP 3 例；
     非 AI E2E 追加驾驶舱入口/标题/空态。
 - **决策台账（D1，2026-12-04）——把一次 AI 执行从"列表记录"变成可追责的决策台账**
   （详见 `docs/decisions/ADR-018-AI原生决策执行系统.md` §5.5）：

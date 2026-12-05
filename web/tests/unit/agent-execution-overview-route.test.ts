@@ -23,6 +23,7 @@ vi.mock("@/lib/api-messages", () => ({ apiMsg: (_req: unknown, key: string) => k
 vi.mock("@/lib/red-metrics", () => ({ withRed: (fn: unknown) => fn }));
 
 import { GET } from "@/app/api/v1/ai/execution/overview/route";
+import { OVERVIEW_MAX_EXECUTIONS } from "@/lib/ai/execution/overview";
 
 const wid = "00000000-0000-4000-8000-000000000001";
 const taskId = "00000000-0000-4000-8000-000000000012";
@@ -98,9 +99,14 @@ describe("decision cockpit overview route", () => {
     });
     expect(JSON.stringify(body)).not.toContain("备注原文不应出现在总览");
     expect(mocks.findExecutions).toHaveBeenCalledWith({
-      where: { workspaceId: wid, status: { not: "planning" }, actorId: "user-1" },
+      where: {
+        workspaceId: wid,
+        status: { not: "planning" },
+        createdAt: { gte: expect.any(Date) },
+        actorId: "user-1",
+      },
       orderBy: { createdAt: "desc" },
-      take: 100,
+      take: OVERVIEW_MAX_EXECUTIONS + 1,
       select: {
         id: true,
         delegationId: true,
@@ -120,9 +126,34 @@ describe("decision cockpit overview route", () => {
     expect(response.status).toBe(200);
     expect(mocks.findExecutions).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { workspaceId: wid, status: { not: "planning" } },
+        where: expect.objectContaining({
+          workspaceId: wid,
+          status: { not: "planning" },
+          createdAt: { gte: expect.any(Date) },
+        }),
       }),
     );
+  });
+
+  it("超过窗口上限时标记 truncated 并只聚合前 500 条", async () => {
+    mocks.findExecutions.mockResolvedValue(
+      Array.from({ length: OVERVIEW_MAX_EXECUTIONS + 1 }, (_, index) => ({
+        ...execution,
+        id: `exec-${index}`,
+        delegationId: `deleg-${index}`,
+        plan: { summary: `摘要${index}`, reasoning: "", actions: [] },
+        results: null,
+        humanNote: null,
+        createdAt: new Date(Date.now() - index * 1000),
+      })),
+    );
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.totals.executions).toBe(OVERVIEW_MAX_EXECUTIONS);
+    expect(body.data.totals.truncated).toBe(true);
+    expect(body.data.recent).toHaveLength(10);
+    expect(mocks.findTasks).not.toHaveBeenCalled();
   });
 
   it("畸形产物 ID 不触发 uuid 列查询", async () => {
