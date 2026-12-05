@@ -9,7 +9,9 @@ import {
   FileText,
   Loader2,
   MessageSquare,
+  PencilLine,
   Save,
+  X,
 } from "lucide-react";
 import { api } from "@/lib/api";
 
@@ -64,6 +66,33 @@ interface RunbookAction {
   notification?: RunbookNotification;
 }
 
+type CorrectionAction = "reassign" | "reschedule" | "close";
+
+interface CorrectionSnapshot {
+  assigneeId: string | null;
+  assigneeName: string | null;
+  dueDate: string | null;
+  status: string;
+}
+
+interface ExecutionCorrection {
+  id: string;
+  at: string;
+  by: string;
+  byName: string | null;
+  taskId: string;
+  taskTitle: string;
+  action: CorrectionAction;
+  reason: string;
+  from: CorrectionSnapshot;
+  to: CorrectionSnapshot;
+}
+
+interface CorrectionAssignee {
+  id: string;
+  name: string | null;
+}
+
 interface RunbookData {
   id: string;
   delegationId: string;
@@ -73,6 +102,10 @@ interface RunbookData {
   sources?: ExecutionSourceRef[] | null;
   humanNote: string | null;
   canEditNote: boolean;
+  canCorrectTasks?: boolean;
+  canReassignTasks?: boolean;
+  correctionAssignees?: CorrectionAssignee[];
+  corrections?: ExecutionCorrection[];
   lastError: string | null;
   inputTokens: number;
   outputTokens: number;
@@ -92,6 +125,7 @@ interface RunbookData {
 }
 
 const HUMAN_NOTE_MAX = 500;
+const CORRECTION_REASON_MAX = 300;
 
 export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: string }) {
   const t = useTranslations("ai.execution");
@@ -102,6 +136,16 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
   const [saving, setSaving] = useState(false);
   const [noteMessage, setNoteMessage] = useState("");
   const [noteError, setNoteError] = useState("");
+  const [correctTaskId, setCorrectTaskId] = useState<string | null>(null);
+  const [correctionAction, setCorrectionAction] = useState<CorrectionAction>("reschedule");
+  const [correctionAssignee, setCorrectionAssignee] = useState("");
+  const [correctionDueDate, setCorrectionDueDate] = useState("");
+  const [correctionReason, setCorrectionReason] = useState("");
+  const [correctionSaving, setCorrectionSaving] = useState(false);
+  const [correctionMessage, setCorrectionMessage] = useState("");
+  const [correctionError, setCorrectionError] = useState("");
+  const correctionAssignees = data?.correctionAssignees ?? [];
+  const corrections = data?.corrections ?? [];
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -151,6 +195,32 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
       default:
         return t("statusTaskTodo");
     }
+  }
+
+  function correctionActionText(action: CorrectionAction) {
+    if (action === "reassign") return t("correctionReassign");
+    if (action === "reschedule") return t("correctionReschedule");
+    return t("correctionClose");
+  }
+
+  function correctionDetail(correction: ExecutionCorrection) {
+    const assigneeLabel = (snapshot: CorrectionSnapshot) => {
+      if (!snapshot.assigneeId) return t("unassigned");
+      return snapshot.assigneeName ?? t("assigneeUnknown");
+    };
+    if (correction.action === "reassign") {
+      return t("correctionReassignDetail", {
+        from: assigneeLabel(correction.from),
+        to: assigneeLabel(correction.to),
+      });
+    }
+    if (correction.action === "reschedule") {
+      return t("correctionRescheduleDetail", {
+        from: correction.from.dueDate?.slice(0, 10) ?? t("correctionNoDue"),
+        to: correction.to.dueDate?.slice(0, 10) ?? t("correctionNoDue"),
+      });
+    }
+    return t("correctionCloseDetail", { state: taskStatusText(correction.from.status) });
   }
 
   function actionTypeText(type: string) {
@@ -204,6 +274,71 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
       setNoteError(e instanceof Error ? e.message : t("humanNoteError"));
     } finally {
       setSaving(false);
+    }
+  }
+
+  function openCorrection(task: RunbookTask) {
+    const canReassign = Boolean(data?.canReassignTasks && correctionAssignees.length > 0);
+    setCorrectTaskId(task.id);
+    setCorrectionAction(canReassign ? "reassign" : "reschedule");
+    setCorrectionAssignee(task.assigneeId ?? correctionAssignees[0]?.id ?? "");
+    setCorrectionDueDate(task.dueDate ? task.dueDate.slice(0, 10) : "");
+    setCorrectionReason("");
+    setCorrectionMessage("");
+    setCorrectionError("");
+  }
+
+  function closeCorrection() {
+    setCorrectTaskId(null);
+    setCorrectionReason("");
+    setCorrectionMessage("");
+    setCorrectionError("");
+  }
+
+  async function submitCorrection(task: RunbookTask) {
+    if (!data || correctionSaving) return;
+    const reason = correctionReason.trim();
+    if (!reason) {
+      setCorrectionError(t("correctionReasonRequired"));
+      return;
+    }
+    if (correctionAction === "reassign" && !correctionAssignee) {
+      setCorrectionError(t("correctionAssigneeRequired"));
+      return;
+    }
+    setCorrectionSaving(true);
+    setCorrectionMessage("");
+    setCorrectionError("");
+    const payload: Record<string, unknown> = {
+      wid,
+      taskId: task.id,
+      action: correctionAction,
+      reason,
+      // 台账读取到的 updatedAt 就是本次写操作的并发令牌。
+      expectedUpdatedAt: task.updatedAt,
+    };
+    if (correctionAction === "reassign") payload.assigneeId = correctionAssignee;
+    if (correctionAction === "reschedule") {
+      payload.dueDate = correctionDueDate
+        ? new Date(`${correctionDueDate}T00:00:00.000Z`).toISOString()
+        : null;
+    }
+    const preservedNote = noteDraft;
+    try {
+      await api<{ correction: ExecutionCorrection }>(
+        `/api/v1/ai/execution/${encodeURIComponent(id)}/corrections`,
+        { method: "POST", body: JSON.stringify(payload) },
+      );
+      setCorrectionMessage(t("correctionSaved"));
+      setCorrectTaskId(null);
+      setCorrectionReason("");
+      // 重新拉取追踪，让任务状态/KPI/历史一致；未保存的备注草稿不被回读覆盖。
+      await load();
+      setNoteDraft(preservedNote);
+    } catch (e) {
+      setCorrectionError(e instanceof Error ? e.message : t("correctionError"));
+    } finally {
+      setCorrectionSaving(false);
     }
   }
 
@@ -321,6 +456,14 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
         <h2 className="text-[length:var(--text-md)] font-[weight:var(--weight-semibold)]">
           {t("traceTitle")}
         </h2>
+        {correctionMessage && (
+          <p
+            role="status"
+            className="mt-2 rounded-[var(--radius-md)] border border-[var(--border-soft)] bg-[var(--surface-2)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--accent)]"
+          >
+            {correctionMessage}
+          </p>
+        )}
         {data.trace.actions.length === 0 ? (
           <p className="py-6 text-center text-[var(--muted)]">{t("traceEmpty")}</p>
         ) : (
@@ -381,6 +524,117 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
                     >
                       {t("openTask")}
                     </a>
+                    {data.canCorrectTasks && action.task.status !== "done" && (
+                      <div className="mt-1 w-full">
+                        {correctTaskId === action.task.id ? (
+                          <div className="space-y-2 rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-3">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <select
+                                aria-label={t("correctionActionLabel")}
+                                className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[length:var(--text-sm)]"
+                                value={correctionAction}
+                                onChange={(event) =>
+                                  setCorrectionAction(event.target.value as CorrectionAction)
+                                }
+                              >
+                                <option
+                                  value="reassign"
+                                  disabled={
+                                    !data.canReassignTasks || correctionAssignees.length === 0
+                                  }
+                                >
+                                  {t("correctionReassign")}
+                                </option>
+                                <option value="reschedule">{t("correctionReschedule")}</option>
+                                <option value="close">{t("correctionClose")}</option>
+                              </select>
+                              {correctionAction === "reassign" && (
+                                <select
+                                  aria-label={t("correctionAssignee")}
+                                  className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[length:var(--text-sm)]"
+                                  value={correctionAssignee}
+                                  onChange={(event) => setCorrectionAssignee(event.target.value)}
+                                >
+                                  {correctionAssignees.map((member) => (
+                                    <option key={member.id} value={member.id}>
+                                      {member.name ?? t("assigneeUnknown")}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              {correctionAction === "reschedule" && (
+                                <input
+                                  aria-label={t("correctionDueDate")}
+                                  type="date"
+                                  className="rounded-[var(--radius-sm)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-[length:var(--text-sm)]"
+                                  value={correctionDueDate}
+                                  onChange={(event) => setCorrectionDueDate(event.target.value)}
+                                />
+                              )}
+                            </div>
+                            <textarea
+                              aria-label={t("correctionReasonLabel")}
+                              className="w-full rounded-[var(--radius-md)] border border-[var(--border)] bg-[var(--surface)] p-2 text-[length:var(--text-sm)]"
+                              rows={2}
+                              value={correctionReason}
+                              onChange={(event) => {
+                                setCorrectionReason(
+                                  Array.from(event.target.value)
+                                    .slice(0, CORRECTION_REASON_MAX)
+                                    .join(""),
+                                );
+                                setCorrectionError("");
+                              }}
+                              placeholder={t("correctionReasonPlaceholder")}
+                            />
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={correctionSaving}
+                                onClick={() => submitCorrection(action.task!)}
+                                className="inline-flex items-center gap-1 rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[length:var(--text-sm)] text-[var(--accent-fg)] disabled:opacity-50"
+                              >
+                                {correctionSaving ? (
+                                  <Loader2 size={14} className="animate-spin" />
+                                ) : (
+                                  <PencilLine size={14} />
+                                )}
+                                {correctionSaving ? t("correctionSaving") : t("correctionSubmit")}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={closeCorrection}
+                                className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border)] px-3 py-1.5 text-[length:var(--text-sm)]"
+                              >
+                                <X size={14} /> {t("correctionCancel")}
+                              </button>
+                              <span className="text-[length:var(--text-xs)] text-[var(--muted)]">
+                                {t("correctionReasonCount", {
+                                  count: Array.from(correctionReason).length,
+                                  max: CORRECTION_REASON_MAX,
+                                })}
+                              </span>
+                              {correctionError && (
+                                <span
+                                  role="alert"
+                                  className="text-[length:var(--text-sm)] text-[var(--danger-fg)]"
+                                >
+                                  {correctionError}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openCorrection(action.task!)}
+                            className="inline-flex items-center gap-1 rounded-[var(--radius-md)] border border-[var(--border)] px-2 py-1 text-[length:var(--text-xs)] hover:border-[var(--accent)]"
+                          >
+                            <PencilLine size={13} /> {t("correctTask")}
+                          </button>
+                        )}
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -420,6 +674,44 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
           </ol>
         )}
       </section>
+
+      {corrections.length > 0 && (
+        <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
+          <h2 className="text-[length:var(--text-md)] font-[weight:var(--weight-semibold)]">
+            {t("correctionHistoryTitle")}
+          </h2>
+          <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
+            {t("correctionHistoryHelp")}
+          </p>
+          <ul className="mt-3 space-y-2">
+            {[...corrections].reverse().map((correction) => (
+              <li
+                key={correction.id}
+                className="rounded-[var(--radius-md)] border border-[var(--border-soft)] bg-[var(--surface-2)] p-3"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <strong className="text-[length:var(--text-sm)]">{correction.taskTitle}</strong>
+                  <span className="rounded-[var(--radius-sm)] border border-[var(--border)] px-1.5 py-0.5 text-[length:var(--text-xs)]">
+                    {correctionActionText(correction.action)}
+                  </span>
+                  <span className="text-[length:var(--text-xs)] text-[var(--muted)]">
+                    {new Date(correction.at).toLocaleString()}
+                  </span>
+                </div>
+                <p className="mt-2 text-[length:var(--text-sm)]">{correction.reason}</p>
+                <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
+                  {correctionDetail(correction)}
+                </p>
+                <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
+                  {t("correctionBy", {
+                    name: correction.byName ?? t("correctionUnknownActor"),
+                  })}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">
         <h2 className="flex items-center gap-2 text-[length:var(--text-md)] font-[weight:var(--weight-semibold)]">

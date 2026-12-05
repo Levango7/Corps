@@ -153,6 +153,9 @@ describe("execution runbook API", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.data.canEditNote).toBe(true);
+    expect(body.data.canCorrectTasks).toBe(true);
+    expect(body.data.canReassignTasks).toBe(false);
+    expect(body.data.corrections).toEqual([]);
     expect(body.data.humanNote).toBe("采购任务指派错了人");
     expect(body.data.trace.actions).toHaveLength(3);
     expect(body.data.trace.actions[1].task.assigneeName).toBe("张三");
@@ -188,12 +191,15 @@ describe("execution runbook API", () => {
       createdAt: new Date("2026-12-01T00:00:00.000Z"),
       finishedAt: null,
     });
+    mocks.findMembers.mockResolvedValue([{ userId: "user-1", user: { name: "张三" } }]);
 
     const response = await GET(request("GET"), ctx());
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.data.humanNote).toBe("他人备注");
     expect(body.data.canEditNote).toBe(false);
+    expect(body.data.canReassignTasks).toBe(true);
+    expect(body.data.correctionAssignees).toEqual([{ id: "user-1", name: "张三" }]);
     expect(mocks.findFirst.mock.calls[0]![0].where).not.toHaveProperty("actorId");
   });
 

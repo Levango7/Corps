@@ -14,6 +14,7 @@ import {
   readPlannedActions,
   readResultArtifactIds,
 } from "@/lib/ai/execution/runbook";
+import { readCorrections } from "@/lib/ai/execution/corrections";
 
 const noteBodySchema = z.object({
   wid: z.string().uuid(),
@@ -173,14 +174,38 @@ async function getAgentExecution(
         })),
       });
 
+      const canEditNote =
+        item.actorId === ctx.payload.sub && (await checkPermission(ctx, "ai", "update"));
+      // 纠偏写任务：必须同时满足「能看这条执行」+「有 tasks:update」+「执行已完成」。
+      const canCorrectTasks =
+        item.status === "done" && (await checkPermission(ctx, "tasks", "update"));
+      // 改派沿用任务 PATCH 的 owner/admin 限制；改期/关闭对普通成员开放。
+      const canReassignTasks = canCorrectTasks && isPrivileged;
+      const correctionAssignees = canReassignTasks
+        ? (
+            await tx.member.findMany({
+              where: { workspaceId: wid },
+              select: { userId: true, user: { select: { name: true } } },
+              orderBy: { joinedAt: "asc" },
+              take: 200,
+            })
+          ).map((member) => ({
+            id: member.userId,
+            name: member.user?.name ?? null,
+          }))
+        : [];
+
       return {
         ...item,
         plan: normalizePlan(item.plan),
         sources: Array.isArray(item.sources) ? item.sources : [],
         humanNote: item.humanNote ?? null,
+        corrections: readCorrections(item.corrections),
         // 只有发起人且具备 ai:update 权限时才能写；viewer/被收回写权限的成员看到只读态。
-        canEditNote:
-          item.actorId === ctx.payload.sub && (await checkPermission(ctx, "ai", "update")),
+        canEditNote,
+        canCorrectTasks,
+        canReassignTasks,
+        correctionAssignees,
         trace,
       };
     },

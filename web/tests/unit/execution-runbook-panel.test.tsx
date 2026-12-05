@@ -100,6 +100,9 @@ const detail = {
 
 function mockDetail(overrides: Record<string, unknown> = {}) {
   mocks.api.mockImplementation(async (path: string, init?: { method?: string; body?: string }) => {
+    if (path.endsWith("/corrections") && init?.method === "POST") {
+      return { correction: { id: "correction-1" } };
+    }
     if (path.startsWith("/api/v1/ai/execution/execution-1") && init?.method === "PATCH") {
       const body = JSON.parse(init.body ?? "{}");
       return { id: "execution-1", humanNote: body.humanNote };
@@ -178,5 +181,87 @@ describe("ExecutionRunbookPanel", () => {
     expect(await screen.findByText("stateRolledBack")).toBeInTheDocument();
     expect(screen.getByText("rollbackKpiHint")).toBeInTheDocument();
     expect(screen.queryByText("stateMissing")).not.toBeInTheDocument();
+  });
+
+  it("有 tasks:update 时展示纠偏入口与历史记录", async () => {
+    mockDetail({
+      canCorrectTasks: true,
+      canReassignTasks: false,
+      corrections: [
+        {
+          id: "correction-1",
+          at: "2026-12-02T00:00:00.000Z",
+          by: "user-9",
+          byName: "王五",
+          taskId: "task-1",
+          taskTitle: "复核预算",
+          action: "reschedule",
+          reason: "预算复核延后一周",
+          from: {
+            assigneeId: "user-1",
+            assigneeName: "张三",
+            dueDate: "2026-12-03T00:00:00.000Z",
+            status: "todo",
+          },
+          to: {
+            assigneeId: "user-1",
+            assigneeName: "张三",
+            dueDate: "2026-12-10T00:00:00.000Z",
+            status: "todo",
+          },
+        },
+      ],
+    });
+    render(<ExecutionRunbookPanel wid="wid-1" id="execution-1" />);
+
+    expect(await screen.findByText("correctionHistoryTitle")).toBeInTheDocument();
+    expect(screen.getByText("预算复核延后一周")).toBeInTheDocument();
+    expect(screen.getByText(/correctionBy/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "correctTask" })).toBeInTheDocument();
+  });
+
+  it("改期提交携带任务 updatedAt 作为并发令牌，并回读台账", async () => {
+    mockDetail({ canCorrectTasks: true, canReassignTasks: false });
+    render(<ExecutionRunbookPanel wid="wid-1" id="execution-1" />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "correctTask" }));
+    fireEvent.change(screen.getByLabelText("humanNoteTitle"), {
+      target: { value: "未保存的备注草稿" },
+    });
+    fireEvent.change(screen.getByLabelText("correctionDueDate"), {
+      target: { value: "2026-12-20" },
+    });
+    fireEvent.change(screen.getByLabelText("correctionReasonLabel"), {
+      target: { value: "预算复核延后" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "correctionSubmit" }));
+
+    await waitFor(() => {
+      expect(mocks.api).toHaveBeenCalledWith(
+        "/api/v1/ai/execution/execution-1/corrections",
+        expect.objectContaining({
+          method: "POST",
+          body: JSON.stringify({
+            wid: "wid-1",
+            taskId: "task-1",
+            action: "reschedule",
+            reason: "预算复核延后",
+            expectedUpdatedAt: "2026-12-01T00:01:00.000Z",
+            dueDate: "2026-12-20T00:00:00.000Z",
+          }),
+        }),
+      );
+    });
+    expect(await screen.findByText("correctionSaved")).toBeInTheDocument();
+    // 纠偏成功后重新 GET 会回填服务端备注；未保存的草稿必须保留，不能被回读覆盖。
+    expect(screen.getByLabelText("humanNoteTitle")).toHaveValue("未保存的备注草稿");
+  });
+
+  it("没有纠偏权限时不渲染任务纠偏入口", async () => {
+    mockDetail({ canCorrectTasks: false });
+    render(<ExecutionRunbookPanel wid="wid-1" id="execution-1" />);
+
+    expect(await screen.findByText("runbookTitle")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "correctTask" })).not.toBeInTheDocument();
   });
 });
