@@ -350,8 +350,8 @@ export function getActiveNodes(
  * ```ts
  * // 扁平数组 → 图结构
  * const graph = buildNodeGraph([
- *   { name: "主管审批", order: 0, approverRole: "manager" },
- *   { name: "总监审批", order: 1, approverRole: "director" },
+ *   { name: "主管审批", order: 0, approverRole: "admin" },
+ *   { name: "总监审批", order: 1, approverRole: "member" },
  * ]);
  * ```
  */

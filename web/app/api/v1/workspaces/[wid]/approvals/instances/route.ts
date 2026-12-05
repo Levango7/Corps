@@ -4,11 +4,18 @@ import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { z } from "zod";
 import { apiMsg } from "@/lib/api-messages";
+import type { Prisma } from "@prisma/client";
 import { withRed } from "@/lib/red-metrics";
+
+/** 允许的审批角色（viewer 在 approvals 域只有 r，无审批写权，故排除） */
+const APPROVER_ROLES = ["owner", "admin", "member"] as const;
 
 /** 审批节点配置 schema */
 const approvalNodeSchema = z.object({
-  approverRole: z.string().optional(),
+  // 与 templates 路由同源：只允许工作区角色，viewer 有意排除（approvals 域只有 r）。
+  // 依据：docs/decisions/OPEN-DECISIONS.md 2026-10-26 条（2026-12-06 收窄）。
+  // nullish：UI 未选角色时提交 null，见 templates/route.ts 同款说明。
+  approverRole: z.enum(["owner", "admin", "member"]).nullish(),
   approverUserId: z.string().optional(),
   name: z.string().min(1).max(200),
   order: z.number().int().min(0),
@@ -30,7 +37,7 @@ const listInstancesQuerySchema = z.object({
 
 /** 审批节点类型（nodes JSON 快照中的单节点） */
 interface ApprovalNode {
-  approverRole?: string;
+  approverRole?: string | null;
   approverUserId?: string;
   name: string;
   order: number;
@@ -214,7 +221,7 @@ async function postApprovalsInstances(
     const validated = createInstanceSchema.parse(body);
 
     // 确定审批节点：有 templateId 从模板复制快照，否则用 body.nodes
-    let nodes: z.infer<typeof approvalNodeSchema>[];
+    let nodes: ApprovalNode[];
     let templateId: string | null = null;
 
     if (validated.workflowNodeId) {
@@ -242,7 +249,7 @@ async function postApprovalsInstances(
           { status: 400 },
         );
       }
-      nodes = approvalActions.map((a, idx) => ({
+      const rawNodes = approvalActions.map((a, idx) => ({
         approverRole: (a.config?.approverRole as string) || undefined,
         approverUserId: (a.config?.approverUserId as string) || undefined,
         name: (a.config?.name as string) || `Node ${idx + 1}`,
@@ -250,6 +257,33 @@ async function postApprovalsInstances(
         mode: (a.config?.mode as "sequential" | "parallel" | "countersign") || undefined,
         requiredCount: (a.config?.requiredCount as number) || undefined,
       }));
+      // M5 从工作流 actions 透传 approverRole，绕过了 body schema。这里**只**定向
+      // 校验 approverRole —— 其余字段（order 为字符串、mode 为非法值等）是工作流
+      // 自由 JSON 的存量形态，不能借这次收窄顺手收紧成 400（无集成用例、回归风险高）。
+      // 非法角色必须 400，而不是静默丢弃后留下「无审批人节点」。
+      const invalidRoles = rawNodes
+        .map((n) => n.approverRole)
+        .filter(
+          (r): r is string =>
+            typeof r === "string" && r !== "" && !(APPROVER_ROLES as readonly string[]).includes(r),
+        );
+      if (invalidRoles.length > 0) {
+        return NextResponse.json(
+          {
+            code: 400,
+            message: apiMsg(req, "validationFailed"),
+            data: null,
+            errors: [
+              {
+                path: ["nodes", "approverRole"],
+                message: `approverRole must be one of owner/admin/member, got: ${invalidRoles.join(", ")}`,
+              },
+            ],
+          },
+          { status: 400 },
+        );
+      }
+      nodes = rawNodes;
     } else if (validated.templateId) {
       const template = await runWithWorkspace(wid, (tx) =>
         tx.approvalTemplate.findUnique({ where: { id: validated.templateId! } }),
@@ -260,7 +294,7 @@ async function postApprovalsInstances(
           { status: 404 },
         );
       }
-      nodes = template.nodes as unknown as z.infer<typeof approvalNodeSchema>[];
+      nodes = template.nodes as unknown as ApprovalNode[];
       templateId = template.id;
     } else {
       if (!validated.nodes) {
@@ -285,7 +319,7 @@ async function postApprovalsInstances(
             content: validated.content,
             status: "pending",
             currentNode: 0,
-            nodes,
+            nodes: nodes as unknown as Prisma.InputJsonValue,
           },
         }),
       ctx.payload.sub,

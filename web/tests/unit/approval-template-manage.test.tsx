@@ -299,7 +299,8 @@ describe("ApprovalTemplateManage", () => {
     // 标题与会提交按钮文案相同，按 heading 角色定位
     expect(screen.getByRole("heading", { name: "approval:createTemplate" })).toBeInTheDocument();
     expect(nodeNames()).toEqual([""]);
-    expect(document.querySelectorAll<HTMLSelectElement>("form select").length).toBe(1);
+    // 单行节点渲染两个下拉：审批角色（受控枚举）与指定用户
+    expect(document.querySelectorAll<HTMLSelectElement>("form select").length).toBe(2);
   });
 
   it("requires a template name", async () => {
@@ -362,12 +363,12 @@ describe("ApprovalTemplateManage", () => {
     ].map((input) => input.closest('div[class*="surface-2"]') as HTMLElement);
     // 第一个节点（HR）：给角色；第二个节点（Manager）：清掉角色并指定用户
     fireEvent.change(within(rows[0]).getByLabelText("approval:approverRole 1"), {
-      target: { value: "hr" },
+      target: { value: "member" },
     });
     fireEvent.change(within(rows[1]).getByLabelText("approval:approverRole 2"), {
       target: { value: "" },
     });
-    fireEvent.change(rows[1].querySelector<HTMLSelectElement>("select")!, {
+    fireEvent.change(within(rows[1]).getByLabelText("approval:approverUser 2"), {
       target: { value: "m-1" },
     });
     // 再加一个不填名称的节点，提交时应被丢弃
@@ -381,7 +382,7 @@ describe("ApprovalTemplateManage", () => {
           name: "Legacy v2",
           description: "desc",
           nodes: [
-            { name: "HR", order: 1, approverRole: "hr", approverUserId: null },
+            { name: "HR", order: 1, approverRole: "member", approverUserId: null },
             { name: "Manager", order: 2, approverRole: null, approverUserId: "m-1" },
           ],
         }),
@@ -410,8 +411,8 @@ describe("ApprovalTemplateManage", () => {
     )!;
     fireEvent.change(nameInput, { target: { value: "Lead" } });
     fireEvent.change(
-      document.querySelector<HTMLInputElement>('input[aria-label^="approval:approverRole"]')!,
-      { target: { value: "lead" } },
+      document.querySelector<HTMLSelectElement>('select[aria-label^="approval:approverRole"]')!,
+      { target: { value: "admin" } },
     );
     fireEvent.submit(document.querySelector("form")!);
     await act(async () => {});
@@ -421,7 +422,7 @@ describe("ApprovalTemplateManage", () => {
         JSON.stringify({
           name: "Travel",
           description: null,
-          nodes: [{ name: "Lead", order: 1, approverRole: "lead", approverUserId: null }],
+          nodes: [{ name: "Lead", order: 1, approverRole: "admin", approverUserId: null }],
         }),
       ],
     ]);
@@ -440,8 +441,8 @@ describe("ApprovalTemplateManage", () => {
     )!;
     fireEvent.change(nameInput, { target: { value: "Lead" } });
     fireEvent.change(
-      document.querySelector<HTMLInputElement>('input[aria-label^="approval:approverRole"]')!,
-      { target: { value: "lead" } },
+      document.querySelector<HTMLSelectElement>('select[aria-label^="approval:approverRole"]')!,
+      { target: { value: "member" } },
     );
     fireEvent.submit(document.querySelector("form")!);
     await act(async () => {});
@@ -466,7 +467,7 @@ describe("ApprovalTemplateManage", () => {
     // 填好第一个节点并新增第二个
     fireEvent.change(nameInputs()[0], { target: { value: "First" } });
     fireEvent.change(
-      lastRow().querySelector<HTMLInputElement>('input[aria-label^="approval:approverRole"]')!,
+      lastRow().querySelector<HTMLSelectElement>('select[aria-label^="approval:approverRole"]')!,
       { target: { value: "admin" } },
     );
     fireEvent.click(screen.getByRole("button", { name: "approval:addNode" }));
