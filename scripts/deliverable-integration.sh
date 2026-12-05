@@ -115,8 +115,12 @@ fi
 save_logs() {
   [ -d "${TMP}" ] || return 0
   mkdir -p "${ARTIFACT_DIR}"
-  sanitize <"${TMP}/corps.log" >"${ARTIFACT_DIR}/corps.log" || true
-  sanitize <"${TMP}/mock-llm.log" >"${ARTIFACT_DIR}/mock-llm.log" || true
+  if [ -f "${TMP}/corps.log" ]; then
+    sanitize <"${TMP}/corps.log" >"${ARTIFACT_DIR}/corps.log" || true
+  fi
+  if [ -f "${TMP}/mock-llm.log" ]; then
+    sanitize <"${TMP}/mock-llm.log" >"${ARTIFACT_DIR}/mock-llm.log" || true
+  fi
   docker logs "${PG}" 2>&1 | sanitize >"${ARTIFACT_DIR}/postgres.log" || true
   docker logs "${LOOM_ADMIN}" 2>&1 | sanitize >"${ARTIFACT_DIR}/nexusloom-admin.log" || true
   docker logs "${LOOM_WORKER}" 2>&1 | sanitize >"${ARTIFACT_DIR}/nexusloom-worker.log" || true
@@ -177,13 +181,25 @@ MSYS_NO_PATHCONV=1 docker run -d --pull=never --name "${PG}" --network "${NET}" 
   -e POSTGRES_DB=corps_it \
   -p "127.0.0.1:${PG_PORT}:5432" \
   postgres:18-alpine >/dev/null
+pg_ready=""
 for _ in $(seq 1 60); do
   if docker exec "${PG}" pg_isready -U postgres -d corps_it >/dev/null 2>&1; then
+    pg_ready=1
     break
+  fi
+  # 容器若已退出（启动即崩），立即取证失败，不要空等 60 秒
+  if [ "$(docker inspect -f '{{.State.Running}}' "${PG}" 2>/dev/null || true)" != "true" ]; then
+    echo "[deliverable-it] PostgreSQL 容器未在运行，最近日志：" >&2
+    docker logs "${PG}" 2>&1 | tail -50 >&2 || true
+    exit 1
   fi
   sleep 1
 done
-docker exec "${PG}" pg_isready -U postgres -d corps_it >/dev/null 2>&1
+if [ -z "${pg_ready}" ]; then
+  echo "[deliverable-it] PostgreSQL 60 秒内未就绪，最近日志：" >&2
+  docker logs "${PG}" 2>&1 | tail -50 >&2 || true
+  exit 1
+fi
 
 echo "[deliverable-it] 启动本地确定性 mock LLM（端口 ${MOCK_PORT}）"
 PYTHON_BIN="${PYTHON_BIN:-python}"
