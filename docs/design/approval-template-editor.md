@@ -696,8 +696,8 @@ interface TemplateNode {
   order: number;
 
   // ── 审批节点字段（type="approval"） ──
-  /** 审批人角色 */
-  approverRole?: string | null;
+  /** 审批人角色（2026-12-06 起收窄为工作区角色枚举；viewer 无审批写权故排除） */
+  approverRole?: "owner" | "admin" | "member" | null;
   /** 审批人用户 ID */
   approverUserId?: string | null;
   /** 审批人用户 ID 列表（多审批人场景） */
@@ -734,7 +734,7 @@ interface ConditionBranch {
 |----------|--------|------|
 | `name` | `name` | 不变 |
 | `order` | `order` | 不变 |
-| `approverRole` | `approverRole` | 不变 |
+| `approverRole` | `approverRole` | 字段不变；取值 2026-12-06 起收窄为 `owner/admin/member` |
 | `approverUserId` | `approverUserId` | 不变 |
 | — | `id` | 新增，编辑器生成 |
 | — | `type` | 新增，默认 "approval" |
@@ -1013,8 +1013,8 @@ const templateNodeSchema = z.object({
   type: z.enum(["approval", "condition", "cc"]),
   name: z.string().min(1).max(200),
   order: z.number().int().min(1),
-  // 审批节点
-  approverRole: z.string().optional(),
+  // 审批节点（2026-12-06 收窄：viewer 在 approvals 域只有 r，故排除）
+  approverRole: z.enum(["owner", "admin", "member"]).optional(),
   approverUserId: z.string().optional(),
   approverIds: z.array(z.string()).optional(),
   mode: z.enum(["sequential", "parallel", "countersign"]).optional(),

@@ -554,14 +554,17 @@ function TemplateEditDialog({
                         <label className="block text-[length:var(--text-xs)] text-[var(--meta)] mb-1">
                           {t("approverRole")}
                         </label>
-                        <input
-                          value={node.approverRole}
+                        <select
+                          value={node.approverRole || ""}
                           onChange={(e) => updateNode(node.tempId, "approverRole", e.target.value)}
-                          maxLength={50}
-                          placeholder={t("approverRole")}
                           aria-label={`${t("approverRole")} ${idx + 1}`}
                           className={fieldControl}
-                        />
+                        >
+                          <option value="">{t("approverRoleUnset")}</option>
+                          <option value="owner">{t("roleOwner")}</option>
+                          <option value="admin">{t("roleAdmin")}</option>
+                          <option value="member">{t("roleMember")}</option>
+                        </select>
                       </div>
                       <div>
                         <label className="block text-[length:var(--text-xs)] text-[var(--meta)] mb-1">
@@ -572,6 +575,7 @@ function TemplateEditDialog({
                           onChange={(e) =>
                             updateNode(node.tempId, "approverUserId", e.target.value)
                           }
+                          aria-label={`${t("approverUser")} ${idx + 1}`}
                           className={fieldControl}
                         >
                           <option value="">—</option>

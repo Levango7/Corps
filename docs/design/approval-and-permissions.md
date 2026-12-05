@@ -265,7 +265,7 @@ interface ApprovalGraphNode {
   type: "approval" | "cc" | "condition" | "start" | "end";
   
   // 审批节点字段（type="approval"）
-  approverRole?: string;             // 按角色指定审批人
+  approverRole?: "owner" | "admin" | "member"; // 按角色指定审批人（2026-12-06 收窄，viewer 无审批写权故排除）
   approverUserId?: string;           // 按用户指定审批人
   approverDeptId?: string;           // 按部门指定审批人（未来扩展）
   mode?: "sequential" | "parallel" | "countersign";

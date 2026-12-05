@@ -10,7 +10,13 @@ import { withRed } from "@/lib/red-metrics";
 
 /** 审批节点配置 schema（模板与实例共用） */
 const approvalNodeSchema = z.object({
-  approverRole: z.string().optional(),
+  // 收窄为工作区角色枚举：五处审批权判定都是 `node.approverRole === ctx.member.role`
+  // 字面比对，而 approvals 域里 viewer 只有 "r"（无审批写权），"manager" 等又不是
+  // 工作区角色——放行自由字符串会造出「配得出但永远走不通」的审批流。
+  // 依据：docs/decisions/OPEN-DECISIONS.md 2026-10-26 条（2026-12-06 收窄）。
+  // 用 nullish 而非 optional：UI 在「只指定审批人、不选角色」时提交的是 null，
+  // .optional() 只放行 undefined，会把这条正常路径判成 400。
+  approverRole: z.enum(["owner", "admin", "member"]).nullish(),
   approverUserId: z.string().optional(),
   name: z.string().min(1).max(200),
   order: z.number().int().min(0),

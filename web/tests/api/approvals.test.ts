@@ -132,6 +132,129 @@ describe("模板 CRUD", () => {
     expect(res.status).toBe(200);
     expect(json.data.name).toBe("改名后的模板");
   });
+
+  // ── approverRole 收窄（OPEN-DECISIONS 2026-10-26 A-1）──
+  it("POST /templates 带 approverRole: viewer 返回 400（反向用例：viewer 无审批写权）", async () => {
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates`, {
+      method: "POST",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        name: "非法审批角色模板",
+        nodes: [{ name: "x", order: 0, approverRole: "viewer" }],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(400);
+    expect(json.code).toBe(400);
+    expect(json.data).toBeNull();
+  });
+
+  it("POST /templates 带 approverRole: member 返回 201（合法工作区角色）", async () => {
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates`, {
+      method: "POST",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        name: "成员审批模板",
+        nodes: [{ name: "成员审批", order: 0, approverRole: "member" }],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(201);
+    expect(json.data.nodes[0].approverRole).toBe("member");
+  });
+
+  // UI「只指定审批人、不选角色」时提交的是 null（而非 undefined）——schema 用 nullish 接住。
+  it("POST /templates 带 approverRole: null + approverUserId 返回 201", async () => {
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates`, {
+      method: "POST",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        name: "仅指定审批人模板",
+        nodes: [
+          {
+            name: "仅指定审批人",
+            order: 0,
+            approverRole: null,
+            approverUserId: "8f2b9c1e-3d4a-4c5b-9e6f-1234567890ab",
+          },
+        ],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(201);
+    expect(json.code).toBe(201);
+    expect(json.data.nodes[0].approverRole).toBeNull();
+  });
+
+  it("PATCH /templates/{tid} 带 approverRole: null + approverUserId 返回 200", async () => {
+    const created = await createTemplate(ownerToken, otherUserId);
+    const { data } = await created.json();
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates/${data.id}`, {
+      method: "PATCH",
+      headers: auth(ownerToken),
+      body: JSON.stringify({
+        nodes: [
+          {
+            name: "仅指定审批人",
+            order: 0,
+            approverRole: null,
+            approverUserId: "8f2b9c1e-3d4a-4c5b-9e6f-1234567890ab",
+          },
+        ],
+      }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.code).toBe(200);
+    expect(json.data.nodes[0].approverRole).toBeNull();
+  });
+
+  // ── 模板权限统一到矩阵（OPEN-DECISIONS 2026-10-26 A-2，2026-12-06 业主裁决）──
+  // otherToken 是 wid 里的 member（inviteMember 默认角色）。
+  it("member 可 PATCH /templates/{tid} → 200（此前 owner/admin ad-hoc 判断会 403）", async () => {
+    const created = await createTemplate(ownerToken, otherUserId);
+    const { data } = await created.json();
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates/${data.id}`, {
+      method: "PATCH",
+      headers: auth(otherToken),
+      body: JSON.stringify({ name: "member 改名" }),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.data.name).toBe("member 改名");
+  });
+
+  it("member 可 DELETE /templates/{tid} → 200（软删，active=false）", async () => {
+    const created = await createTemplate(ownerToken, otherUserId);
+    const { data } = await created.json();
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates/${data.id}`, {
+      method: "DELETE",
+      headers: auth(otherToken),
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("viewer 仍被矩阵挡在模板写之外（PATCH → 403，证明换矩阵不是无条件放行）", async () => {
+    const viewer = await registerUser({ prefix: "approvals-viewer" });
+    expect((await inviteMember(ownerToken, wid, viewer.user.email)).status).toBe(201);
+    const demote = await fetch(`${BASE}/workspaces/${wid}/members/${viewer.user.id}`, {
+      method: "PATCH",
+      headers: auth(ownerToken),
+      body: JSON.stringify({ role: "viewer" }),
+    });
+    expect(demote.status).toBe(200);
+    const viewerToken = (await wsBoundToken(viewer.cookies, wid)) ?? "";
+    expect(viewerToken).toBeTruthy();
+
+    const created = await createTemplate(ownerToken, otherUserId);
+    const { data } = await created.json();
+    const res = await fetch(`${BASE}/workspaces/${wid}/approvals/templates/${data.id}`, {
+      method: "PATCH",
+      headers: auth(viewerToken),
+      body: JSON.stringify({ name: "viewer 不应改名" }),
+    });
+    expect(res.status).toBe(403);
+  });
 });
 
 describe("实例提交与详情", () => {
