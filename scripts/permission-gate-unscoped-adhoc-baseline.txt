@@ -3,7 +3,6 @@
 # 修法：该资源域进入矩阵后，把 ad-hoc 比较替换为 requirePermission 并从基线删除。
 # 判定口径为 handler 级；重建本文件前请逐条确认语义。
 DELETE /api/v1/im/messages/{id}
-DELETE /api/v1/workspaces/{wid}/approvals/templates/{tid}
 DELETE /api/v1/workspaces/{wid}/files/{fid}
 DELETE /api/v1/workspaces/{wid}/folders/{fid}/permissions/{pid}
 DELETE /api/v1/workspaces/{wid}/meeting-minutes/{mid}
@@ -12,7 +11,6 @@ DELETE /api/v1/workspaces/{wid}/spaces
 DELETE /api/v1/workspaces/{wid}/spaces/{spaceId}/folders
 DELETE /api/v1/workspaces/{wid}/spaces/{spaceId}/permissions/{pid}
 PATCH /api/v1/workspaces/{wid}
-PATCH /api/v1/workspaces/{wid}/approvals/templates/{tid}
 PATCH /api/v1/workspaces/{wid}/folders/{fid}/permissions/{pid}
 PATCH /api/v1/workspaces/{wid}/meeting-minutes/{mid}
 PATCH /api/v1/workspaces/{wid}/meetings/{mid}

@@ -8,7 +8,9 @@ import { withRed } from "@/lib/red-metrics";
 
 /** 审批节点配置 schema */
 const approvalNodeSchema = z.object({
-  approverRole: z.string().optional(),
+  // 与 templates 路由同源：只允许工作区角色，viewer 有意排除（approvals 域只有 r）。
+  // 依据：docs/decisions/OPEN-DECISIONS.md 2026-10-26 条（2026-12-06 收窄）。
+  approverRole: z.enum(["owner", "admin", "member"]).optional(),
   approverUserId: z.string().optional(),
   name: z.string().min(1).max(200),
   order: z.number().int().min(0),
@@ -242,7 +244,7 @@ async function postApprovalsInstances(
           { status: 400 },
         );
       }
-      nodes = approvalActions.map((a, idx) => ({
+      const rawNodes = approvalActions.map((a, idx) => ({
         approverRole: (a.config?.approverRole as string) || undefined,
         approverUserId: (a.config?.approverUserId as string) || undefined,
         name: (a.config?.name as string) || `Node ${idx + 1}`,
@@ -250,6 +252,10 @@ async function postApprovalsInstances(
         mode: (a.config?.mode as "sequential" | "parallel" | "countersign") || undefined,
         requiredCount: (a.config?.requiredCount as number) || undefined,
       }));
+      // M5 从工作流 actions 透传 approverRole，绕过了 body schema；这里按同一
+      // approvalNodeSchema 复核。非法值（viewer/manager 等）必须 400 —— 静默丢弃
+      // 会造出「无审批人节点」，等于换个方式制造走不通的审批流（走 catch 的 400 信封）。
+      nodes = approvalNodeSchema.array().parse(rawNodes);
     } else if (validated.templateId) {
       const template = await runWithWorkspace(wid, (tx) =>
         tx.approvalTemplate.findUnique({ where: { id: validated.templateId! } }),

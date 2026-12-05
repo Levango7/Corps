@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { requirePermission } from "@/lib/permissions";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { z } from "zod";
@@ -7,7 +8,9 @@ import { withRed } from "@/lib/red-metrics";
 
 /** 审批节点配置 schema */
 const approvalNodeSchema = z.object({
-  approverRole: z.string().optional(),
+  // 与 templates/route.ts 同源：只允许工作区角色，viewer 有意排除（approvals 域只有 r）。
+  // 依据：docs/decisions/OPEN-DECISIONS.md 2026-10-26 条（2026-12-06 收窄）。
+  approverRole: z.enum(["owner", "admin", "member"]).optional(),
   approverUserId: z.string().optional(),
   name: z.string().min(1).max(200),
   order: z.number().int().min(0),
@@ -63,7 +66,7 @@ async function getApprovalsTemplatesByTid(
 
 /**
  * PATCH /v1/workspaces/{wid}/approvals/templates/{tid} — 更新模板
- * 仅 admin/owner 可操作。Body: { name?, description?, nodes?, active? }
+ * 角色门禁走权限矩阵（member/owner/admin=crud，viewer=r）。Body: { name?, description?, nodes?, active? }
  */
 async function patchApprovalsTemplatesByTid(
   req: NextRequest,
@@ -80,13 +83,9 @@ async function patchApprovalsTemplatesByTid(
     );
   if (!ctx.ok) return authFailure(ctx, req);
 
-  // 仅 admin/owner 可操作
-  if (ctx.member.role !== "owner" && ctx.member.role !== "admin") {
-    return NextResponse.json(
-      { code: 403, message: apiMsg(req, "forbidden"), data: null },
-      { status: 403 },
-    );
-  }
+  // 角色门禁统一走权限矩阵（member=crud，viewer=r）；此前是与 POST 不一致的 ad-hoc 判断。
+  const deniedUpdate = await requirePermission(ctx, "approvals", "update", req);
+  if (deniedUpdate) return deniedUpdate;
 
   try {
     const body = await req.json();
@@ -141,7 +140,7 @@ async function patchApprovalsTemplatesByTid(
 
 /**
  * DELETE /v1/workspaces/{wid}/approvals/templates/{tid} — 软删除模板
- * 仅 admin/owner 可操作。设 active=false（不物理删除，保留历史审批实例引用）
+ * 角色门禁走权限矩阵（member/owner/admin=crud，viewer=r）。设 active=false（不物理删除，保留历史审批实例引用）
  */
 async function deleteApprovalsTemplatesByTid(
   req: NextRequest,
@@ -158,13 +157,9 @@ async function deleteApprovalsTemplatesByTid(
     );
   if (!ctx.ok) return authFailure(ctx, req);
 
-  // 仅 admin/owner 可操作
-  if (ctx.member.role !== "owner" && ctx.member.role !== "admin") {
-    return NextResponse.json(
-      { code: 403, message: apiMsg(req, "forbidden"), data: null },
-      { status: 403 },
-    );
-  }
+  // 角色门禁统一走权限矩阵（member=crud，viewer=r）；此前是与 POST 不一致的 ad-hoc 判断。
+  const deniedDelete = await requirePermission(ctx, "approvals", "delete", req);
+  if (deniedDelete) return deniedDelete;
 
   try {
     // 先确认模板存在且属于当前工作区

@@ -17050,7 +17050,12 @@ components:
         order: { type: integer, minimum: 0 }
         approverRole:
           type: string
-          description: Role-based approver; mutually exclusive with approverUserId.
+          enum: [owner, admin, member]
+          description: >-
+            Workspace role acting as approver; mutually exclusive with approverUserId.
+            "viewer" is intentionally excluded because it only holds read access ("r")
+            in the approvals module, so such a template could never be approved.
+            Narrowed from free-form string on 2026-12-06 (see OPEN-DECISIONS 2026-10-26).
         approverUserId:
           type: string
           format: uuid
