@@ -59,6 +59,7 @@ interface OverviewData {
     rolledBack: number;
     pending: number;
     weekly: number;
+    truncated: boolean;
   };
   tasks: {
     tasks: number;
@@ -222,6 +223,11 @@ export default function DecisionCockpitPanel({ wid }: { wid: string }) {
         <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
           {t("cockpitWindowHint")}
         </p>
+        {totals.truncated && (
+          <p role="status" className="mt-1 text-[length:var(--text-xs)] text-[var(--danger-fg)]">
+            {t("cockpitTruncated", { limit: 500 })}
+          </p>
+        )}
       </section>
 
       <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">

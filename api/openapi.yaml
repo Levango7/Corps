@@ -10424,14 +10424,16 @@ paths:
       tags: [ai]
       summary: Get the workspace decision cockpit overview
       description: >-
-        Aggregates up to the 100 most recent visible executions (planning
-        placeholders excluded). owner/admin see the whole workspace; every other
-        role sees only executions they created. Returns execution status totals,
-        task completion/overdue/blocked/unassigned totals, an 8-week UTC
-        Monday-based trend, tasks needing attention and recent executions. Only
-        task facts are aggregated; document bodies, material bodies, notification
-        bodies and the owner note text are not returned (recent items only expose
-        hasHumanNote).
+        Aggregates the last 8 weeks, up to 500 visible executions per window
+        (planning placeholders excluded). owner/admin see the whole workspace;
+        every other role sees only executions they created. Returns execution
+        status totals, task completion/overdue/blocked/unassigned totals, an
+        8-week UTC Monday-based trend, tasks needing attention and recent
+        executions. Only task facts are aggregated; document bodies, material
+        bodies, notification bodies and the owner note text are not returned
+        (recent items only expose hasHumanNote). When more than 500 executions
+        fall inside the window, totals.truncated is true and KPI/trend cover
+        only the most recent 500.
       operationId: getAgentExecutionOverview
       parameters:
         - $ref: '#/components/parameters/WidQuery'

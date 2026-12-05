@@ -180,13 +180,16 @@ E2E_REAL_AI=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 \
 
 - 新页面 `/w/[wid]/assistant/executions`：跨执行 KPI、近 8 周完成趋势、需关注任务
   （阻塞/逾期/未指派，带台账与任务下钻）与最近执行；执行列表新增「决策驾驶舱」入口。
-- 数据层：`GET /api/v1/ai/execution/overview?wid=` 最多聚合最近 100 条可见执行，
-  `planning` 排除；owner/admin 全工作区、普通成员仅自己。只聚合任务事实，不返回备注原文、
-  文档正文、通知正文或材料正文。
+- 数据层：`GET /api/v1/ai/execution/overview?wid=` 先按最近 8 周 UTC 窗口过滤，窗口内
+  最多 500 条可见执行；`planning` 排除；owner/admin 全工作区、普通成员仅自己。超过上限时
+  `totals.truncated=true` 并由 UI 明确提示。D2.1 补 `(workspace_id, created_at)` 与
+  `(workspace_id, actor_id, created_at)` 索引。只聚合任务事实，不返回备注原文、文档正文、
+  通知正文或材料正文。
 - 层级：非 AI 浏览器用例追加「驾驶舱入口 → 标题 → 空态」（L0）；真库 + 真 HTTP 集成
   覆盖聚合 KPI、需关注排序与备注不泄露（L1/L3）。有真实执行时的人工旅程仍由
   `E2E_REAL_AI=1` 的台账链覆盖。
-- 未闭合：总览是读取时快照；100 条上限截断更早历史；只读，不含改派/改期/关闭动作。
+- 未闭合：总览是读取时快照；只覆盖最近 8 周且窗口内最多 500 条，窗口外/超限历史会被
+  截断；只读，不含改派/改期/关闭动作。
 
 ## 8. 尚未闭合的边界
 

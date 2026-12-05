@@ -13,7 +13,15 @@ vi.mock("@/lib/api", () => ({ api: mocks.api }));
 vi.mock("next-intl", () => ({ useTranslations: () => mocks.t }));
 
 const overview = {
-  totals: { executions: 3, done: 2, failed: 1, rolledBack: 0, pending: 0, weekly: 2 },
+  totals: {
+    executions: 3,
+    done: 2,
+    failed: 1,
+    rolledBack: 0,
+    pending: 0,
+    weekly: 2,
+    truncated: false,
+  },
   tasks: { tasks: 4, completed: 2, overdue: 1, blocked: 1, unassigned: 1, completionRate: 50 },
   weeks: [
     {
@@ -111,9 +119,27 @@ describe("DecisionCockpitPanel", () => {
     );
   });
 
+  it("窗口截断时显示提示", async () => {
+    mocks.api.mockResolvedValue({
+      ...overview,
+      totals: { ...overview.totals, truncated: true },
+    });
+    render(<DecisionCockpitPanel wid="wid-1" />);
+
+    expect(await screen.findByText(/cockpitTruncated/)).toBeInTheDocument();
+  });
+
   it("空工作区显示空态而不是伪造数据", async () => {
     mocks.api.mockResolvedValue({
-      totals: { executions: 0, done: 0, failed: 0, rolledBack: 0, pending: 0, weekly: 0 },
+      totals: {
+        executions: 0,
+        done: 0,
+        failed: 0,
+        rolledBack: 0,
+        pending: 0,
+        weekly: 0,
+        truncated: false,
+      },
       tasks: { tasks: 0, completed: 0, overdue: 0, blocked: 0, unassigned: 0, completionRate: 0 },
       weeks: overview.weeks.map((week) => ({
         ...week,
