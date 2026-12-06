@@ -17,7 +17,7 @@
 
 | 密钥 | 用途与证据 | 生成命令或获取方式 | 谁保管 | 建议轮换周期 | 注入后如何留证 |
 |---|---|---|---|---|---|
-| `POSTGRES_PASSWORD` | PostgreSQL 属主密码，`db` / `backup` 的 owner 连接依赖它；`deploy/.env.prod.example:43-44` | `openssl rand -hex 16` | 客户侧保管；我侧仅在受控现场会话中代生成并注入，交接后不留存 | 首次交付必轮换；之后建议 90 天或人员变动时 | 保存 preflight 中 `[ ok ] POSTGRES_PASSWORD 已设置（长度 16 ≥ 16）` 与汇总 `preflight 通过`，不含值 |
+| `POSTGRES_PASSWORD` | PostgreSQL 属主密码，`db` / `backup` 的 owner 连接依赖它；`deploy/.env.prod.example:43-44` | `openssl rand -hex 16` | 客户侧保管；我侧仅在受控现场会话中代生成并注入，交接后不留存 | 首次交付必轮换；之后建议 90 天或人员变动时 | 保存 preflight 中 `[ ok ] POSTGRES_PASSWORD 已设置（长度 32 ≥ 16）` 与汇总 `preflight 通过`，不含值 |
 | `CORPS_APP_PASSWORD` | RLS 运行时最小权限角色 `corps_app` 的密码，须与激活脚本一致；`deploy/.env.prod.example:45-50` | `openssl rand -hex 16` | 客户侧保管；我侧现场代生成并注入 | 建议 90 天；轮换需同步 `db/rls-set-app-password.sql` 并重设应用连接 | 保存 `[ ok ] CORPS_APP_PASSWORD 已设置（长度 32 ≥ 16）`；另留 RLS 激活/验证输出，不含值 |
 | `BETTER_AUTH_SECRET` | 认证签名，`web/lib/env.ts` 要求至少 32 字符；`deploy/.env.prod.example:55-61` | `openssl rand -hex 32` | 客户侧保管；我侧不留存 | 建议 180 天；轮换会使现有会话失效，需窗口 | 保存 `[ ok ] BETTER_AUTH_SECRET 已设置（长度 64 ≥ 32）` |
 | `JWT_ACCESS_SECRET` | access token 签名；`deploy/.env.prod.example:55-59` | `openssl rand -hex 32` | 客户侧保管；我侧不留存 | 建议 180 天；轮换会使 access token 失效 | 保存 `[ ok ] JWT_ACCESS_SECRET 已设置（长度 64 ≥ 32）` |
@@ -25,7 +25,7 @@
 | `CRON_SECRET` | cron 容器调用 `/api/cron/*` 的 Bearer 凭据；`deploy/.env.prod.example:74-76` | `openssl rand -hex 32` | 客户侧保管；我侧现场代生成并注入 | 建议 90 天；轮换后需重启 app 与 cron | 保存 `[ ok ] CRON_SECRET 已设置（长度 64 ≥ 32）` 与一次 cron 调用成功状态，不含值 |
 | `CALENDAR_CRYPTO_KEY` | 日历 OAuth token 的 AES-256-GCM 主密钥；即使暂不启用日历，模板仍要求填写以通过 preflight；`deploy/.env.prod.example:162-163` | `openssl rand -hex 32` | 客户侧保管；我侧不留存 | 建议 180 天；轮换对已存 token 解密连续性的影响需另行验证，本 PR 不承诺 | 保存 `[ ok ] CALENDAR_CRYPTO_KEY 已设置（长度 64 ≥ 32）` |
 
-补充：`CORPS_APP_PASSWORD` 与 `POSTGRES_PASSWORD` 建议用 `openssl rand -hex 16` 生成 32 字符值；其余五项用 `openssl rand -hex 32` 生成 64 字符值。preflight 的长度下限分别是 16 与 32（`deploy/scripts/preflight.sh:223-244`），生成命令给出的字符数高于下限。
+补充：`CORPS_APP_PASSWORD` 与 `POSTGRES_PASSWORD` 建议用 `openssl rand -hex 16` 生成 32 字符值；其余五项用 `openssl rand -hex 32` 生成 64 字符值。preflight 的长度下限分别是 16 与 32（`deploy/scripts/preflight.sh:223-244`），生成命令给出的字符数高于下限。表中 `[ ok ]` 样例括号内为实际长度与门槛，门槛随键不同（16 / 32）：`openssl rand -hex 16` 产出 32 字符，`-hex 32` 产出 64 字符。
 
 ## 3. 模型与可选运行时的密钥口径
 
@@ -40,6 +40,19 @@
 | `DEEPSEEK_MODEL` / `LLM_MODEL` | sidecar 模型名 | 客户提供模型标识 | 客户侧 | `deploy/docker-compose.staging.yml:46-51`；模型名影响能力映射，本 PR 不承诺国产模型兼容 |
 | `LLM_API_URL` / `LLM_API_KEY` | sidecar 通用 LLM 通道 | 客户提供 | 客户侧 | `deploy/docker-compose.staging.yml:49-51`；与 `DEEPSEEK_*` 不可混填 |
 | `NEXUSLOOM_API_KEY` | AI 交付 sidecar Admin API key | `openssl rand -hex 32` | 客户侧 | `deploy/.env.prod.example:80-85`；为空时 sidecar 启动失败 |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | LiveKit 音视频 token 签发 | `openssl rand -hex 24`（两项各生成一次，不要复用） | 客户侧 | 模板默认值是公开哨兵 `UNUSED_LIVEKIT_DISABLED`（`deploy/.env.prod.example:114-115`），而根 compose 以 `${LIVEKIT_API_KEY:?...}` 声明必填（`docker-compose.yml:99-100`）；**启用音视频前必须替换**，否则 token 可被任意伪造；未启用音视频时应保持哨兵值并确保 `CORPS_LIVEKIT_SITE_ADDRESS` 留空。留证：`docker compose ... exec livekit printenv LIVEKIT_API_KEY`，值不得等于 `UNUSED_LIVEKIT_DISABLED`（若已启用音视频）。注意 `deploy/.env.prod.example:112` 声称 preflight 会检测该哨兵值，实际 preflight 只校验 7880/7881 端口，没有这项断言 |
+
+### AI 密钥必须实测透传（交付验收步骤）
+
+`web/lib/ai/deepseek.ts:24-33` 的 `createOpenAI(...)` 从 `process.env` 取 `DEEPSEEK_BASE_URL` / `DEEPSEEK_API_KEY` / `OPENAI_BASE_URL` / `OPENAI_API_KEY`；而根 `docker-compose.yml` 的 `app` 服务并未声明这四个变量（全仓无 `env_file`，这几键目前只以 `DEEPSEEK_API_URL` 的一套名字出现在 `nexusloom` sidecar，见 `docker-compose.yml:28-30`）。所以客户把键填进 `deploy/.env.prod` 之后，应用侧仍可能是空 key。
+
+> ⚠️ 配好后**必须实测**，不能只看配置文件：
+>
+> `docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod exec app env | grep -E '^DEEPSEEK_|^OPENAI_'`
+>
+> 若为空或缺失，说明 app 容器未透传（历史缺陷：app 服务曾只把这几键给 nexusloom sidecar，应用侧拿不到），AI 功能会全部失效。
+
+**两套变量名不可混用**：应用侧（Next.js）是 `DEEPSEEK_BASE_URL` + `DEEPSEEK_API_KEY`；sidecar（nexusloom）是 `DEEPSEEK_API_URL` + `DEEPSEEK_MODEL`（`docker-compose.yml:28-30`）。不要把 `API_URL` 填进应用侧。
 
 ### 既有变量名不一致的坑
 

@@ -9,7 +9,7 @@
 - `CORPS_SITE_ADDRESS` 带显式 `http://` 前缀时，Caddy 不申请证书；裸域名走自动 HTTPS：`deploy/Caddyfile.d/10-app.conf:4-9`，`deploy/README.md:138-159`。
 - 反代层对公网屏蔽 `/api/health` 与 `/api/metrics`：`deploy/Caddyfile.d/10-app.conf:23-38`；本地健康检查必须走 `deploy/scripts/healthcheck.sh:27-49`。
 - preflight 只校验 `CORPS_SITE_ADDRESS` 与 `NEXT_PUBLIC_APP_URL` 主机名一致及 `ACME_EMAIL` 非空：`deploy/scripts/preflight.sh:311-341`；它不校验 DNS 是否解析、证书是否签发。
-- 实现注意：`deploy/Caddyfile.d/00-global.env:29-36` 的 `global_headers` 无条件注入 `Strict-Transport-Security`，而 `deploy/README.md:154-159` 写纯 IP 模式“无 HSTS”。本 PR 不改运行时文件；验收以 `curl -sI` 实测为准，口径冲突登记为后续待办。
+- 实现注意（文本口径冲突 2 处，均属文档需订正、非安全缺陷；本 PR 不改运行时文件，验收以 `curl -sI` 等实测为准）：① **HSTS**：`deploy/Caddyfile.d/00-global.env:34` 的 `global_headers` 静态注入 `Strict-Transport-Security`，与 `deploy/README.md:159` 声称的“无 HSTS”矛盾；但浏览器对经明文 HTTP 收到的 HSTS 头按 RFC 6797 忽略，实测头存在、**实际行为无影响**，属文本口径需订正。② **secure cookie**：同一句 `deploy/README.md:159` 写“无 secure cookie”，而 `web/lib/auth.ts:77` 是 `useSecureCookies: NODE_ENV === "production"` ⇒ 生产必然下发 Secure cookie；本文方案 ③ 恰以 Secure cookie 立论（纯 IP 登录后会掉线），口径应以代码为准。
 
 ## 2. 三选一决策表
 
@@ -45,4 +45,4 @@
 
 - 3A 主体落地后，`docs/ROADMAP-2026Q4.md:64-70` 的“个人 ICP 备案（不需要公司）”前提需要订正为客户主体/客户备案责任口径；**本 PR 不改 ROADMAP**，只登记待办。
 - 待用户确认：三选一方案、实际域名/IP、DNS 解析责任人、ACME 邮箱、内部 CA 与证书签发人、是否允许公网 ACME 出站、是否接受方案 ③ 风险例外、是否授权后续单独修改 Caddyfile 以导入内部 CA 证书。
-- 待后续单独处理：`deploy/Caddyfile.d/00-global.env:29-36` 的无条件 HSTS 与 `deploy/README.md:154-159` 的“纯 IP 无 HSTS”表述冲突；本 PR 不改运行时文件。
+- 待后续单独处理：`deploy/README.md:159` 同一句表述对应两处冲突，均已在 §1 登记 ——（1）`deploy/Caddyfile.d/00-global.env:34` 静态注入 HSTS 与“无 HSTS”矛盾，但明文 HTTP 下浏览器按 RFC 6797 忽略该头，**实际行为无影响**，属文本口径订正；（2）`web/lib/auth.ts:77` 生产必然发 Secure cookie，与“无 secure cookie”矛盾，须以代码为准订正 README。本 PR 不改运行时文件，也不改 `deploy/README.md`。
