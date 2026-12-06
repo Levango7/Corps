@@ -107,7 +107,7 @@ Vercel 侧不存在 entrypoint（`web/vercel.json` 的 `buildCommand` 只有 `pr
 
 要在 Vercel 部署上获得引擎层隔离，得手工做 Docker 路径由 entrypoint 自动完成的那一步。
 **2026-12-02 起这条通道已打通到 serverless 形态**（此前 `rls-activate.sql` 含 psql 专有语法，
-在 Vercel/Neon 上无路可走——这正是生产 RLS 长期"未激活"的根因）：
+在 Vercel/Neon 上无路可走——这正是生产 RLS 长期"未激活"的历史根因，2026-12-02 已修复；2026-12-06 生产实测为 81/272，当前 schema 迁移后需重跑激活收敛）：
 
 ```bash
 # 1. 激活（纯 SQL，幂等；两种等价通道任选其一）
@@ -129,14 +129,14 @@ psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 \
 
 两点注意：
 
-- `rls-activate.sql` 建的 `corps_app` 是 `NOBYPASSRLS` 角色，脚本同时给全部租户表加 `ENABLE + FORCE ROW LEVEL SECURITY`（FORCE 的意义正是堵表 owner 的旁路）。激活后若继续用 owner 连接串，未设置 `app.*` GUC 的查询会**静默返回空集**而不是全集 —— `lib/payments/types.ts:69`、`stripe-provider.ts:144`、`billing/portal/route.ts:22` 记录的三类历史缺陷就是这个形态（订阅查不到 → 恒 400）。
+- `rls-activate.sql` 建的 `corps_app` 是 `NOBYPASSRLS` 角色，脚本同时给全部租户表加 `ENABLE + FORCE ROW LEVEL SECURITY`。注意：**FORCE 只约束表 owner，BYPASSRLS 角色（如 Neon `neondb_owner`）仍会绕过策略**；生产 2026-12-06 已实测应用连接 `corps_app`，符合要求。激活后若继续用 owner 连接串，未设置 `app.*` GUC 的查询会**静默返回空集**而不是全集 —— `lib/payments/types.ts:69`、`stripe-provider.ts:144`、`billing/portal/route.ts:22` 记录的三类历史缺陷就是这个形态（订阅查不到 → 恒 400）。
 - **未跑激活脚本时线上是什么状态**：整个迁移目录里只有一张表把 RLS 写进了迁移 —— `web/prisma/migrations/20260912000002_add_temporary_grants/migration.sql:31-52`，对 `temporary_grants` 做 `ENABLE + FORCE ROW LEVEL SECURITY` 并建 4 条策略（策略读 `app.workspace_id`，另给 `app.auth_op='cron'` 开了口子）。其余租户表的 ENABLE/FORCE 与策略**只存在于 `db/rls-activate.sql`**（该脚本按清单动态下发，不是在迁移里逐表写死），`prisma migrate deploy` 不会带来它们。所以只用 Neon owner 连接串部署时，租户隔离实际依赖应用层的 `workspaceId` 过滤；别因为 ADR/巡检报告里记着"93 张受保护表 / 318 条策略"就认为线上已经通电 —— 那组数字是 `scripts/check_rls_exemptions.py:144-151` **静态解析 `db/rls-activate.sql` 文本**得出的，证明的是"脚本会建这些策略"，不证明"目标库执行过这个脚本"。要在具体库上确认，得直接查数据库状态（`pg_class.relrowsecurity` / `relforcerowsecurity` 与 `pg_policies`）。
 
 那条确认命令已经落成脚本，不要再手敲（手敲容易漏掉 FORCE，也容易把"ENABLE 了但没策略"
 当成通电）：
 
 ```bash
-# 1) 引擎层状态：期望 rls_on = 89、rls_forced = 89、policies = 302
+# 1) 引擎层状态：当前仓库静态期望 93 / 93 / 318；以 check_rls_exemptions.py 当前输出为准
 #    第 2 节会列出未被覆盖的表——它们必须恰好等于 ADR-010 的豁免基线，多出来就是激活没覆盖到
 psql "$DATABASE_OWNER_URL" -v ON_ERROR_STOP=1 -f db/rls-verify.sql
 
@@ -159,6 +159,11 @@ owner 连接串 + `--guc-workspace` 会被判 HARD-3d 拒绝（rolbypassrls 角�
 **2026-10-28 实测记录**（postgres:18.6 + 全量迁移的一次性库，非生产）：激活后
 `81 / 81 / 272`；以 `corps_app` 连接时无 GUC 读到 **0** 行（静默空集，不是报错——这正是
 历史上三次"订阅查不到 / 恒 400"的形态）、对 GUC 读到 **1** 行、错 GUC 仍是 **0** 行。
+
+**2026-12-06 生产只读实测**（证据 `docs/audit/RLS-PRODUCTION-POSTURE-2026-12-06.md`）：
+生产 Neon **已激活 `81 / 81 / 272`（100 表）**，应用实际连接 `corps_app`（NOBYPASSRLS）。
+但生产迁移只有 56 条、停在 2026-11-13，缺当前仓库的 11 张新表；当前静态是 110 表 / 93 / 318。
+**81/272 不是本机读数**（本机开发库同日为 82/276/111），也不是当前全量覆盖；迁移 + 重跑激活后才应达到 93/318。
 
 ### 计费相关（可选，未配置则计费页隐藏升级入口）
 

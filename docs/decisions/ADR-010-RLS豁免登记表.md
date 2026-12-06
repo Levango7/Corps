@@ -100,7 +100,7 @@ CI 的 `rls-coverage` job 同时跑 `--self-test`：五类注入变异各自断�
    - **触发事实**：第 3 条的"重审触发条件"命中了——`objectives/[oid]/key-results/[krid]` 路由
      只按 id 取子表行（`findUnique({where:{id:krid}})`），只校验路径一致性
      （`existing.objectiveId !== oid`），**从不校验父目标属于 wid**；而 `key_results` 无
-     `workspaceId`、不在引擎层保护范围，生产 RLS 未通电时"同事务回滚"兜底不成立
+     `workspaceId`、不在引擎层保护范围，在 `workspace_id` 迁移上生产前"同事务回滚"兜底不成立
      ⇒ 跨租户改/删他人关键结果**实测可达**（2026-12-02 用临时 PG 容器 + 应用层集成测试
      复现：修复前 PATCH/DELETE 返回 200 且 B 的目标进度被改写）。
    - **收编改动**：

@@ -29,7 +29,7 @@ from pathlib import Path
 # 同日 G3 试点收编 push_tokens（20→19）、G4 反查落列收编 share_access_logs（19→18），
 # 2026-12-02 收编 key_results（18→17，补 workspace_id 后按租户谓词直接判定，
 # 依据：评估复核发现 objectives/[oid]/key-results/[krid] 路由缺租户归属校验，
-# 而 key_results 原为 P 类豁免、生产 RLS 未通电时父表回滚兜底不成立 ⇒ 跨租户可达）。
+# 而 key_results 原为 P 类豁免、在 workspace_id 迁移上生产前父表回滚兜底不成立 ⇒ 跨租户可达）。
 # 删行依据均为：db/rls-activate.sql 已 ENABLE+FORCE+策略齐备。
 # P 类 = 父表已 ENABLE RLS，同事务写入会被父表策略拒绝而整体回滚（纵深防御少一层，非当前越权面）
 # G 类 = 无租户键也无租户父级（身份域 / 支付幂等 / 用户级配置）

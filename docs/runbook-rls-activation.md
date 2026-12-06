@@ -7,8 +7,7 @@
 > - 对外合规口径（唯一事实源）：`docs/security/COMPLIANCE-MAPPING-v0.md`
 > - 部署形态（Vercel / Docker 双轨）：`docs/DEPLOY-VERCEL.md`、`docs/runbook-deploy.md`
 >
-> **一句话现状（2026-12-02）**：激活通道已打通并可在任意形态执行，但**生产实例是否已通电仍需业主在目标库执行一次并回填读数**。
-> 未执行前，对外材料不得写"已通电"（`docs/security/COMPLIANCE-MAPPING-v0.md` 页首声明为准）。
+> **一句话现状（2026-12-06，生产只读实测）**：生产 RLS 已激活（`rls_on=81 / rls_forced=81 / policies=272 / user_tables=100`），应用实际连接 `corps_app`（NOBYPASSRLS）；但生产 schema 停在 **2026-11-13 / 56 迁移**，缺当前仓库 11 张新表，尚未收敛到 **110 表 / 93 受保护 / 318 策略**。下一次维护窗口必须先 `prisma migrate deploy`，再重跑本文 §2 的幂等激活，posture 到 93/93/318 后才算当前全量覆盖。证据见 `docs/audit/RLS-PRODUCTION-POSTURE-2026-12-06.md`。
 
 ---
 
@@ -82,8 +81,7 @@ DATABASE_URL="$DATABASE_OWNER_URL" npx prisma db execute --file ../db/rls-activa
 DATABASE_URL=postgresql://corps_app:${CORPS_APP_PASSWORD}@<host>:5432/<db>?schema=public
 ```
 
-> 若继续用属主连接：FORCE RLS 依然生效（FORCE 正是堵属主旁路的那一半），
-> 但属主同时拥有 DDL 权限，隔离强度低于最小权限角色。
+> 若继续用属主连接：FORCE RLS 会约束**表 owner**，但 **BYPASSRLS 角色（如 Neon `neondb_owner`，`rolbypassrls=true`）仍会绕过策略**；不能把“FORCE”当成 owner 旁路的完整封堵。生产 2026-12-06 已实测应用连接 `corps_app`（NOBYPASSRLS），符合要求。
 
 ---
 
@@ -121,7 +119,8 @@ bash db/rls-smoke.sh
 ### 4.2 直接查库读数（不依赖脚本）
 
 ```sql
--- 期望：rls_on = 88、rls_forced = 88（随表增减变化，以仓库脚本读数为准）
+-- 当前仓库静态期望：rls_on = 93、rls_forced = 93；以 scripts/check_rls_exemptions.py 当前输出为准。
+-- 2026-12-06 生产实测：81 / 81 / 272（100 表，schema 停在 2026-11-13；迁移+重跑激活前低于当前静态值）。
 SELECT count(*) FILTER (WHERE relrowsecurity)     AS rls_on,
        count(*) FILTER (WHERE relforcerowsecurity) AS rls_forced
 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
