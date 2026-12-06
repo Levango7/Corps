@@ -96,6 +96,10 @@ BASELINE_T5 = ROOT / "scripts" / "permission-gate-modules-unwired-baseline.txt"
 MODULE_BY_SEGMENT = {
     "tasks": "tasks",
     "decisions": "decisions",
+    # 审批在矩阵里已有独立模块（owner/admin/member=crud、viewer=r）。
+    # 补映射后，未来漏接 requirePermission 的 approvals 写 handler 会落 T1/T2（矩阵域内），
+    # 而不是被误挂到 T3/T4（矩阵外）；当前 approvals 写 handler 均已接矩阵，五档计数不变。
+    "approvals": "approvals",
     "documents": "documents",
     "conversations": "messages",
     "messages": "messages",

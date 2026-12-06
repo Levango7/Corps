@@ -23,8 +23,8 @@
      git write-tree | xargs -I{} git commit-tree {} -p <base> -F msg'
    ```
    > ⚠️ **陷阱**：`GIT_INDEX_FILE` 仍生效时跑 `git status` / `git diff --cached`，会拿**隔离索引**去比 HEAD，得到「全已暂存 / 干净」的**假象**。判定前必须 `unset GIT_INDEX_FILE`，或另开一个干净 shell。
-7. **`main` 受保护**：必须 PR + 12/12 必需检查全绿才能合；直接 push 会被 `GH006` 拒绝。
-8. **绿灯是绑在 (head, base) 上的**：`main` 一前进，已有 PR 的绿灯即失效，表现为 `12 of 12 required status checks are expected`——这**不是**检查失败，用 `gh pr update-branch` 刷新后重判。
+7. **`main` 受保护**：必须 PR + 16/16 必需检查全绿才能合；直接 push 会被 `GH006` 拒绝。
+8. **绿灯是绑在 (head, base) 上的**：`main` 一前进，已有 PR 的绿灯即失效，表现为 `16 of 16 required status checks are expected`——这**不是**检查失败，用 `gh pr update-branch` 刷新后重判。
 9. **Dependabot 的红绿灯不是信号**：它反映 PR 创建那一刻的 CI。判定前先比对 check 时间戳与 `main` 近期 CI 是否同源。不手工 rebase Dependabot 分支，也不擅自 `@dependabot rebase`。
 10. **共享工作树随时可能被他人切分支或重置**（2026-10-11 实测）：某会话收工后把工作树切到 `main`，于是**他人未提交的改动连同暂存区一起消失**（已提交到分支的不受影响）。开工前先核对两件事：
     ```
@@ -213,7 +213,7 @@ python scripts/check_coordination_claims.py release --agent <你的会话名>
   删错一行等于**悄悄放掉别人的认领**，比多留一行危险得多（这条有自检钉住）。
 - **认领与释放都不产生 PR 改动**（表在独立分支上），所以第一版那个
   「为了删一行要再开一个 PR」的循环**从根上消失了** —— 这是把表搬出仓库文件的另一个收益。
-- 认领**不替代** §1：`main` 仍要 PR + 12/12；共享工作树仍禁写（规则 2 / 5 / 10）。
+- 认领**不替代** §1：`main` 仍要 PR + 16/16；共享工作树仍禁写（规则 2 / 5 / 10）。
 
 ### 6.5 强制范围（如实声明：强制的是一半）
 
