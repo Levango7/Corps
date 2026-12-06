@@ -29,8 +29,9 @@
   `startOfDay` 子串误伤，已逐行核）；
 - 通知模块现役（`web/app/api/v1/workspaces/[wid]/announcements/route.ts`），但**短信触达通道为零**
   （sms/短信 全仓零命中）；
-- 生产 RLS **未通电**：#51 pending（Vercel 实例以 owner/bypassrls 连接），G1a 收口在 #75 lane；
-  激活判据＝姿态脚本 GREEN，非静态 81/272。
+- 生产 RLS 已于 2026-12-06 实测激活（81/272，100 表；应用连接 `corps_app`，NOBYPASSRLS），
+  但生产 schema 落后当前仓库（当前 93/318），迁移 + 重跑激活前属「已激活但覆盖不完整」；
+  判据仍以姿态脚本 GREEN 为准，不用静态 81/272 或 93/318 冒充生产读数。
 
 ## 2. 定位声明
 

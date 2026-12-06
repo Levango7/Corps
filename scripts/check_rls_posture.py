@@ -7,7 +7,7 @@ check_rls_posture.py — 目标库 RLS 姿态实测（只读，不执行任何 D
   那份是**静态解析** db/rls-activate.sql 文本（证明"脚本会建这些策略"）；
   本脚本**直连目标库**读 pg_class / pg_policies（证明"目标库真的通电"）。
   区别正是 DEPLOY-VERCEL.md「未跑激活脚本时线上是什么状态」一节记录的失效模式：
-  静态门禁 89/89/302 全绿，线上 relrowsecurity 全 false、租户隔离只剩应用层过滤。
+  静态门禁 93/93/318（当前仓库）全绿，目标库可能仍停在旧 schema；生产 2026-12-06 实测为 81/81/272（100 表），不能把静态值当生产读数。
 
 用法（连接串必须显式作为 argv 传入，禁止靠环境变量隐式继承）：
   python3 scripts/check_rls_posture.py "$DATABASE_URL"

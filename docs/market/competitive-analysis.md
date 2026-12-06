@@ -49,7 +49,7 @@ corps 解决的正是这个问题——**讨论结论自动落位成任务与决
 | 15分钟上手指引 | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ |
 | 高保真设计系统 | ✅(Calm Precision) | ❌ | ✅ | ✅ | ✅ | ❌ |
 
-> 注：「多租户隔离（RLS引擎层）」的 ✅ 指能力事实——策略库覆盖 81 张业务表、CI 加固模式回归守护；容器化部署默认通电（docker-compose `RLS_ACTIVATE=true`），Vercel SaaS 实例激活收尾中（#51）。口径见 `docs/security/COMPLIANCE-MAPPING-v0.md`。
+> 注：「多租户隔离（RLS引擎层）」的 ✅ 指能力事实——当前策略库覆盖 93 张业务表 / 318 条策略、CI 加固模式回归守护；容器化部署默认通电。Vercel SaaS 生产 2026-12-06 实测为 81/272（100 表，应用连接 `corps_app`，NOBYPASSRLS），schema 落后当前仓库，待迁移 + 重跑激活。口径见 `docs/security/COMPLIANCE-MAPPING-v0.md`。
 
 ### 2.3 竞品详细分析
 

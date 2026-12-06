@@ -14,7 +14,7 @@
 --
 -- 2026-12-02 纯 SQL 化：本文件此前含 psql 元命令（\gexec）与 psql 变量（:'app_password'），
 -- 只能由 psql 执行——而 Vercel/Neon 的 serverless 部署没有 entrypoint，这正是
--- "生产 RLS 未激活"的根因（见 docs/DEPLOY-VERCEL.md 与 docs/runbook-rls-activation.md）。
+-- "生产 RLS 长期未激活"的历史根因（见 docs/DEPLOY-VERCEL.md 与 docs/runbook-rls-activation.md；2026-12-06 生产已实测激活 81/272，但 schema 落后当前，需迁移后重跑本脚本）。
 -- 现在全文件不含任何 psql 元命令/变量，两条通道执行的是同一份 SQL，不存在策略副本。
 --
 -- 内容：
@@ -1359,7 +1359,7 @@ CREATE POLICY p_objectives_delete ON objectives FOR DELETE
 
 -- ── key_results（工作区级；ADR-010 收编 2026-12-02）──
 -- 此前为 P 类豁免：仅靠"同事务内父表 objectives 策略拒绝会整体回滚"兜底，
--- 生产 RLS 未通电时兜底不成立 ⇒ 跨租户改/删他人关键结果可达。
+-- 在 workspace_id 迁移上生产前，父表回滚兜底不成立 ⇒ 跨租户改/删他人关键结果可达。
 -- 补 workspace_id 后按租户谓词直接判定，读写两向都在引擎层拦截。
 DROP POLICY IF EXISTS p_key_results_select ON key_results;
 CREATE POLICY p_key_results_select ON key_results FOR SELECT
