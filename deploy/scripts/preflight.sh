@@ -306,10 +306,22 @@ _lk_check_sentinel() {
 
 _lk_check_sentinel LIVEKIT_API_KEY "${LIVEKIT_API_KEY:-}"
 _lk_check_sentinel LIVEKIT_API_SECRET "${LIVEKIT_API_SECRET:-}"
-if [[ -n "${_lk_enabled}" ]] \
-   && [[ "${LIVEKIT_API_KEY:-}" != "${_LK_SENTINEL}" ]] \
-   && [[ "${LIVEKIT_API_SECRET:-}" != "${_LK_SENTINEL}" ]]; then
-  ok "LIVEKIT_API_KEY/SECRET 非哨兵值（LiveKit 已启用）"
+# 收尾判定必须同时要求「非哨兵」与「非空」：两键都为空/未设置时，空串同样满足
+# "!= 哨兵"，只判哨兵会打印一条语义错误的 ok（虽然渲染阶段会因 ${VAR:?} 阻断，
+# 但那行 ok 会误导排障）。键缺失时按"未设置"报 warn —— 注意不是 fail，
+# 因为根 compose 的 `${LIVEKIT_API_KEY:?}` 已经在渲染阶段负责阻断。
+if [[ -n "${_lk_enabled}" ]]; then
+  if [[ -z "${LIVEKIT_API_KEY:-}" ]]; then
+    log_warn "LIVEKIT_API_KEY 未设置（LiveKit 已启用，部署会在 compose 渲染阶段被 \${VAR:?} 拒绝，属预期）"
+  fi
+  if [[ -z "${LIVEKIT_API_SECRET:-}" ]]; then
+    log_warn "LIVEKIT_API_SECRET 未设置（LiveKit 已启用，部署会在 compose 渲染阶段被 \${VAR:?} 拒绝，属预期）"
+  fi
+  if [[ -n "${LIVEKIT_API_KEY:-}" ]] && [[ -n "${LIVEKIT_API_SECRET:-}" ]] \
+     && [[ "${LIVEKIT_API_KEY}" != "${_LK_SENTINEL}" ]] \
+     && [[ "${LIVEKIT_API_SECRET}" != "${_LK_SENTINEL}" ]]; then
+    ok "LIVEKIT_API_KEY/SECRET 非空且非哨兵值（LiveKit 已启用）"
+  fi
 fi
 
 # ── 9. 磁盘余量 ──────────────────────────────────────────────────────────────

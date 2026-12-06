@@ -181,14 +181,19 @@ services:
       # ── AI 提供商（应用侧直连 DeepSeek/OpenAI）────────────────────────────
       # 2026-12-07 修复：此前 app 未透传这四键，生产 overlay 下 api/v1/ai/** 全部空 key。
       # 全仓无 env_file，容器内本不存在这些变量，而 lib/ai/deepseek.ts 只认
-      # process.env.DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY（?? 空串），于是 25+ 条
-      # /api/v1/ai/** 路由在按文档部署的环境中静默失效。全部用空默认值：
-      # 未配置即空，行为与修复前一致；配置后即可用。
+      # process.env.DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY，于是 25+ 条 /api/v1/ai/**
+      # 路由在按文档部署的环境中静默失效。
+      # BASE_URL 两项给**官方端点**做默认值：${VAR:-default} 的语义是「unset 或空串
+      # 都取默认」，正好覆盖"客户在 .env.prod 里写了 DEEPSEEK_BASE_URL=（留空）"这种
+      # 最常见的配置——容器内拿到官方端点，而不是空串。
+      # 为什么不能让空串流下去：@ai-sdk/openai v4 的 createOpenAI({ baseURL: "" })
+      # 在模块顶层直接抛 InvalidArgumentError，全部 AI 路由 500（代码侧已用 `||`
+      # 兜底，此处再给默认值，两条路径都不留空串）。
       # 注意：与 nexusloom sidecar 的 DEEPSEEK_API_URL 是**不同变量**。sidecar 用
       # API_URL + DEEPSEEK_MODEL，应用侧用 BASE_URL。两者分别注入，别混填。
-      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       # Stripe（可选，未配置时计费页隐藏升级入口）
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
