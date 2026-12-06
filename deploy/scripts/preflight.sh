@@ -272,6 +272,46 @@ for key in POSTGRES_PASSWORD CORPS_APP_PASSWORD BETTER_AUTH_SECRET \
 done
 ok "未发现已知坏值"
 
+# ── 8b. LiveKit 哨兵值检测（模板占位符 UNUSED_LIVEKIT_DISABLED）──────────────
+# 为什么模板必须写一个假值：根 docker-compose.yml 用 ${LIVEKIT_API_KEY:?...} 把这两项
+# 声明为**必填**，overlay 解除不了（Compose 对每个文件先插值再合并），不填连
+# `docker compose config` 都在渲染阶段失败。于是 deploy/.env.prod.example 写了显眼的
+# 哨兵值——但哨兵值是**全仓公开常量**：音视频 token 由它签发 = 任何人都能伪造凭证。
+# 因此这里必须把"模板照抄就能上线"这条路堵死。
+#
+# 「LiveKit 已启用」的判定口径与 Caddyfile.d/20-livekit.conf:19 完全一致：
+# 只有 CORPS_LIVEKIT_SITE_ADDRESS 非空时该站点才真被注册（空 site address 是合法空操作）。
+# 刻意**不用** LIVEKIT_UPSTREAM / LIVEKIT_URL 判定——两者在 compose 里都带默认值
+# （livekit:7880 / ws://livekit:7880），任何情况下都非空，拿它们当判据会永远误判为已启用。
+_LK_SENTINEL="UNUSED_LIVEKIT_DISABLED"
+_lk_enabled=""
+if [[ -n "${CORPS_LIVEKIT_SITE_ADDRESS:-}" ]]; then
+  _lk_enabled=1
+fi
+
+# 单键检测（用显式参数而非 ${!key}：set -u 下客户 .env.prod 缺该键会直接 unbound 退出）
+_lk_check_sentinel() {
+  local key="$1" val="$2"
+  [[ "${val}" == "${_LK_SENTINEL}" ]] || return 0
+  if [[ -n "${_lk_enabled}" ]]; then
+    fail "${key} 仍为模板哨兵值 ${_LK_SENTINEL}，但 LiveKit 已启用（CORPS_LIVEKIT_SITE_ADDRESS 非空）
+         该值是全仓共享的公开常量：用它签发音视频 token == 任何人都能伪造。
+         生成真值（两个都要换，且与 livekit.yaml 的 keys 段一致）：
+           LIVEKIT_API_KEY=\$(openssl rand -hex 24)
+           LIVEKIT_API_SECRET=\$(openssl rand -hex 24)"
+  else
+    log_warn "${key} 仍为模板哨兵值 ${_LK_SENTINEL}（LiveKit 未启用，不阻断）；启用音视频前必须换成真值：openssl rand -hex 24"
+  fi
+}
+
+_lk_check_sentinel LIVEKIT_API_KEY "${LIVEKIT_API_KEY:-}"
+_lk_check_sentinel LIVEKIT_API_SECRET "${LIVEKIT_API_SECRET:-}"
+if [[ -n "${_lk_enabled}" ]] \
+   && [[ "${LIVEKIT_API_KEY:-}" != "${_LK_SENTINEL}" ]] \
+   && [[ "${LIVEKIT_API_SECRET:-}" != "${_LK_SENTINEL}" ]]; then
+  ok "LIVEKIT_API_KEY/SECRET 非哨兵值（LiveKit 已启用）"
+fi
+
 # ── 9. 磁盘余量 ──────────────────────────────────────────────────────────────
 # 阈值 20% 的理由：一次 pg_dump 逻辑备份 + 一次镜像 pull（各数百 MB 至 1GB）
 # 需要临时空间。剩余不足时备份会写一半失败，而失败点在写文件、不在逻辑，

@@ -16,12 +16,18 @@
  *  - NODE_OPTIONS 等运行时注入变量同理不入清单
  *  - K8S_REPLICAS / PM2_INSTANCES：部署编排变量，由 K8s/PM2 编排层注入，
  *    非应用运行时配置（lib/chat-events.ts 多实例检测用）
- *  - DEEPSEEK_API_KEY：DeepSeek AI 服务密钥，可选功能，未配置时降级为空字符串
  *  - LIVEKIT_API_KEY / LIVEKIT_API_SECRET / LIVEKIT_URL：LiveKit 音视频服务，
  *    可选功能，未配置时 meetings join 路由返回 501
  *  - RECYCLE_RETENTION_DAYS：回收站保留天数，有缺省值 30 天
  *  - WECHAT_PLATFORM_PUBLIC_KEY_PEM / WECHAT_PRIVATE_KEY_PEM：微信支付平台
  *    密钥对，可选支付渠道，未配置时走 Stripe
+ *
+ * 2026-12-07：DEEPSEEK_BASE_URL / DEEPSEEK_API_KEY / OPENAI_BASE_URL /
+ * OPENAI_API_KEY **不再豁免**。它们此前挂在豁免里，理由是"可选功能，未配置时
+ * 降级为空字符串"——但 compose 根本没有 env_file，豁免让缺口永不报警，于是
+ * 客户按文档配好 .env.prod 后，容器内仍无这四键，/api/v1/ai/** 全部空 key
+ * 静默失效。未配置时降级为空串的行为不变，但**必须显式透传**：现在由
+ * docker-compose.yml 的 app.environment 用 ${VAR:-} 透传，因此从 EXEMPT 移除。
  */
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync } from "fs";
@@ -41,7 +47,6 @@ const EXEMPT = new Set([
   "K8S_REPLICAS",
   "PM2_INSTANCES",
   // 可选功能密钥/配置（未配置时有合理降级）
-  "DEEPSEEK_API_KEY",
   "LIVEKIT_API_KEY",
   "LIVEKIT_API_SECRET",
   "LIVEKIT_URL",
@@ -56,11 +61,7 @@ const EXEMPT = new Set([
   "HUAWEI_APP_ID",
   "HUAWEI_APP_SECRET",
   "PUSH_ADMIN_USER_IDS",
-  // AI/OpenAI 可选功能密钥（未配置时降级为空字符串）
-  "OPENAI_API_KEY",
-  // AI 网关地址覆盖（可选，默认官方端点；代理/私有网关场景用）
-  "DEEPSEEK_BASE_URL",
-  "OPENAI_BASE_URL",
+  // 2026-12-07：AI 四键原先豁免于此，已改为由 compose 显式透传（见文件头说明）
   // LiveKit 音视频服务配置（未配置时 meetings 路由返回 501）
   "LIVEKIT_TOKEN_TTL",
   // 附件域名白名单（可选，未配置时使用默认值）
