@@ -314,7 +314,7 @@ bash deploy/scripts/restore.sh --list
 bash deploy/scripts/restore.sh --dry-run "${BACKUP_DIR}/corps-<ts>.dump"
 ```
 
-真恢复必须显式 `--force`（会要求输入 `RESTORE` 二次确认，并先自动备份当前生产库）。
+真恢复必须显式 `--force`（会要求输入 `RESTORE` 二次确认，并先用 `pg_dump --format=custom` 自动备份当前生产库）。
 
 ### RPO 声明
 

@@ -100,7 +100,7 @@ bash deploy/scripts/restore.sh --force /opt/corps/backups/corps_predeploy_<时�
 脚本内置三道闸（缺一不可）：
 
 1. 必须先用 `--dry-run` 验证过**同一份文件**；
-2. 恢复前自动对当前生产库再做一次 `pg_dumpall`（能退回去才允许往下走）；
+2. 恢复前自动对当前生产库再做一次 `pg_dump --format=custom` 快照（能退回去才允许往下走）；
 3. 交互确认：手动输入 `RESTORE` 四个字母。
 
 ### 第 4 步：恢复后验证点
@@ -130,7 +130,7 @@ curl -fsS http://127.0.0.1/api/health | grep '"status":"ok"' # 健康检查
   **期间的全部业务数据都会没**。这种情况先评估窗口大小，必要时从每日备份
   `corps-*.dump` 里挑一份更接近"回退决定时刻"的、且 schema 兼容旧镜像的快照，
   并与业务 owner 确认可接受的丢失量后再执行 `--force`。
-- 兜底：`--force` 前脚本自动打的 `pg_dumpall` 保留了"恢复前"的完整状态，
+- 兜底：`--force` 前脚本自动打的 `pg_dump --format=custom` 快照保留了"恢复前"的完整状态，
   事后需要找回丢失写入时从这里捞。
 
 ## 4. 带删数据迁移上生产前的检查单
