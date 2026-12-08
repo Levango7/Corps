@@ -8,6 +8,25 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
+  # 按需钉版产出离线包。publish_release 仅为未来 Release asset 预留；
+  # 本 PR 不实现上传，待 owner 在 softprops action / gh CLI 之间二选一。
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "交付版本，v* semver 或 sha-<hash>，不得为 latest"
+        required: true
+      ref:
+        description: "构建 ref"
+        required: true
+        default: "main"
+      include_sidecar:
+        description: "是否纳入 nexusloom sidecar"
+        required: false
+        default: "false"
+      publish_release:
+        description: "是否上传 GitHub Release asset（当前未实现）"
+        required: false
+        default: "false"
 
 jobs:
   lint:
@@ -959,13 +978,21 @@ jobs:
   docker-publish:
     name: Publish image (GHCR)
     needs: [lint, test, test-hardened, build, e2e]
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    outputs:
+      corps_image_digest: ${{ steps.export_digest.outputs.CORPS_IMAGE_DIGEST }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          # workflow_dispatch 时按输入 ref 构建，保证 digest 与离线包同源代码。
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
       - uses: docker/setup-buildx-action@v4
       - uses: docker/login-action@v4
         with:
@@ -986,6 +1013,7 @@ jobs:
             # docker/metadata-action 默认不产 latest，需显式 type=raw 声明）
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: ./web
@@ -994,3 +1022,124 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      - name: Export pinned digest
+        id: export_digest
+        shell: bash
+        env:
+          BUILD_DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "${BUILD_DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "build digest is missing or malformed: ${BUILD_DIGEST}" >&2
+            exit 1
+          }
+          echo "CORPS_IMAGE_DIGEST=${BUILD_DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "Pinned image digest: ${BUILD_DIGEST}"
+
+  # 离线镜像包产出侧：从 docker-publish 的 digest 取源，生成带 SHA256SUMS
+  # 的单版本目录并上传 artifact。Release asset 与 sidecar 均不在本 PR 实现。
+  offline-bundle:
+    name: Build offline image bundle
+    needs: docker-publish
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      IMAGE_REPO: ghcr.io/levango7/corps
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref }}
+
+      # runner 不跨 job 继承 docker login；私有 GHCR 需要重新认证后才能按 digest pull。
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Resolve bundle version and ref
+        id: bundle_meta
+        env:
+          VERSION_INPUT: ${{ inputs.version }}
+          REF_INPUT: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            version="${VERSION_INPUT}"
+            ref="${REF_INPUT:-main}"
+            [[ "${ref}" == refs/* ]] || ref="refs/heads/${ref}"
+          else
+            ref="${GITHUB_REF}"
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              # v* tag 原样交付，不去掉 v 前缀；main push 只产内部 artifact，
+              # 用 sha-<hash> 标识，避免 latest 交付语义。
+              version="${GITHUB_REF_NAME}"
+            else
+              version="sha-${GITHUB_SHA:0:7}"
+            fi
+          fi
+          [[ -n "${version}" && "${version}" != "latest" ]] || {
+            echo "version must be non-empty and not latest" >&2
+            exit 1
+          }
+          [[ "${version}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,40})$ ]] || {
+            echo "unsupported version: ${version}" >&2
+            exit 1
+          }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+          echo "out_dir=${GITHUB_WORKSPACE}/corps-offline-${version}" >> "$GITHUB_OUTPUT"
+          echo "Offline bundle version: ${version} (${ref})"
+
+      - name: Warn about sidecar scope
+        if: ${{ inputs.include_sidecar == 'true' }}
+        run: |
+          echo "::warning::include_sidecar=true 已收到；sidecar 不在 W2 交付范围，本次不打包 nexusloom tar"
+
+      - name: Export offline image tar
+        env:
+          VERSION: ${{ steps.bundle_meta.outputs.version }}
+          OUT_DIR: ${{ steps.bundle_meta.outputs.out_dir }}
+          DIGEST: ${{ needs.docker-publish.outputs.corps_image_digest }}
+        run: |
+          set -euo pipefail
+          chmod +x deploy/scripts/export-offline-image.sh
+          deploy/scripts/export-offline-image.sh "${VERSION}" "${IMAGE_REPO}" "${OUT_DIR}" "${DIGEST}"
+
+      - name: Build offline manifest and checksums
+        env:
+          VERSION: ${{ steps.bundle_meta.outputs.version }}
+          REF: ${{ steps.bundle_meta.outputs.ref }}
+          COMMIT_SHA: ${{ github.sha }}
+          OUT_DIR: ${{ steps.bundle_meta.outputs.out_dir }}
+          DIGEST: ${{ needs.docker-publish.outputs.corps_image_digest }}
+        run: |
+          set -euo pipefail
+          chmod +x deploy/scripts/build-offline-manifest.sh
+          deploy/scripts/build-offline-manifest.sh "${VERSION}" "${REF}" "${COMMIT_SHA}" "${DIGEST}" "${OUT_DIR}"
+
+      - name: Package offline bundle
+        env:
+          VERSION: ${{ steps.bundle_meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          tar -czf "corps-offline-${VERSION}.tgz" "corps-offline-${VERSION}"
+          echo "Packaged corps-offline-${VERSION}.tgz"
+
+      # TODO(owner decision): Release asset 上传尚未实现。SOP §4.5 要求二选一：
+      # softprops/action-gh-release@v2 或 `gh release upload`。前者引入第三方
+      # action，后者依赖 CLI 权限；待 owner 选定并确认 publish_release / v* tag
+      # 的授权语义后再补，本 PR 只上传 workflow artifact。
+      - name: Upload offline bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: corps-offline-${{ steps.bundle_meta.outputs.version }}
+          path: corps-offline-${{ steps.bundle_meta.outputs.version }}.tgz
+          if-no-files-found: error
+          retention-days: 30
