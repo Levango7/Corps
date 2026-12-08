@@ -20,16 +20,33 @@ import { logger } from "@/lib/logger";
 // 客户端创建
 // ---------------------------------------------------------------------------
 
+/**
+ * 空串视为「未配置」用 `||`，但两个 BASE_URL 的**保护范围不一样**，别一概而论：
+ *
+ * - DEEPSEEK_BASE_URL：下面的 `||` 就是完整兜底。compose 的 `${VAR:-}`、
+ *   `.env` 里写 `VAR=`、`export VAR=""` 都会得到 ""，`??` 不会回退而 `||` 会。
+ * - OPENAI_BASE_URL：**本文件的 `||` 只保护下面我们自己的 createOpenAI 调用**。
+ *   @ai-sdk/openai 在**模块加载阶段**就执行 `const openai = createOpenAI()`
+ *   （dist/index.js:13624），内部直接读 process.env.OPENAI_BASE_URL；若它是空串，
+ *   在 import 时即抛 InvalidArgumentError: baseURL must be a non-empty string，
+ *   早于本模块体执行 ⇒ 所有 import 本文件的路由加载即 500（2026-12-07 实测）。
+ *   所以 env 模板（.env.example / deploy/.env.prod.example）必须给它**非空字面值**，
+ *   compose 的 `${VAR:-default}` 只覆盖容器路径，本机 npm 运行靠模板值。
+ *
+ * apiKey 同理由 `?? ""` 改为 `|| ""`：结果等价，但保持同一语义，
+ * 避免后人误读成"空串与未设置是两种不同状态"。
+ */
+
 /** DeepSeek 客户端（首选，OpenAI 兼容格式；网关地址可用 DEEPSEEK_BASE_URL 覆盖） */
 export const deepseek = createOpenAI({
-  baseURL: process.env.DEEPSEEK_BASE_URL ?? "https://api.deepseek.com/v1",
-  apiKey: process.env.DEEPSEEK_API_KEY ?? "",
+  baseURL: process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1",
+  apiKey: process.env.DEEPSEEK_API_KEY || "",
 });
 
 /** OpenAI 客户端（fallback；网关地址可用 OPENAI_BASE_URL 覆盖） */
 export const openai = createOpenAI({
-  baseURL: process.env.OPENAI_BASE_URL ?? "https://api.openai.com/v1",
-  apiKey: process.env.OPENAI_API_KEY ?? "",
+  baseURL: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+  apiKey: process.env.OPENAI_API_KEY || "",
 });
 
 // ---------------------------------------------------------------------------
