@@ -72,9 +72,45 @@ GHCR 在国内访问不稳定，先配镜像加速（否则 `deploy.sh` 第 4 �
 sudo systemctl restart docker
 
 # GHCR 单独配代理（registry-mirrors 对 ghcr.io 无效）：
-# 在 /etc/docker/daemon.json 加 insecure-registries 或用 CI 下发的镜像 tar 包导入
+# 在 /etc/docker/daemon.json 加 insecure-registries；断网/离线交付走下方 local 模式。
 docker pull ghcr.io/levango7/corps:0.2.0   # 验证能拉通再往下
 ```
+
+## 2.1 离线镜像交付（local 模式）
+
+断网/内网环境用 `IMAGE_SOURCE=local`：脚本不执行 `corpse_compose pull app`，只校验本地已加载的
+`ghcr.io/levango7/corps:${CORPS_IMAGE_TAG}`。配套离线包由 CI 侧 PR #457 产出；
+**该 PR 尚未合入前此路径不可用**，不要拿手工 tar 冒充交付包。
+
+在 `.env.prod` 中设置：
+
+```bash
+IMAGE_SOURCE=local
+OFFLINE_BUNDLE_DIR=/opt/corps/offline/corps-offline-0.2.0
+CORPS_IMAGE_TAG=0.2.0
+```
+
+顺序固定（装载必须人工显式执行，脚本不会自动 `docker load`）：
+
+```bash
+# 1) 完整性校验（deploy.sh 也会再校验一次）
+(cd "${OFFLINE_BUNDLE_DIR}" && sha256sum -c SHA256SUMS)
+
+# 2) 显式装载镜像
+docker load -i "${OFFLINE_BUNDLE_DIR}/images/corps-app-cron-${CORPS_IMAGE_TAG}.tar"
+
+# 3) 再跑 preflight → deploy
+bash deploy/scripts/preflight.sh
+bash deploy/scripts/deploy.sh
+
+# 回滚同样不 pull；目标 tag 必须来自保留的离线包版本
+bash deploy/scripts/rollback.sh <上一版本tag>
+```
+
+红线：`CORPS_IMAGE_TAG` 不得为 `latest`；只接受 `ghcr.io/levango7/corps:<non-latest-tag>`，
+app/cron 必须同 tag；`SHA256SUMS`、`VERSION`、`manifest.json`、`IMAGE-DIGESTS.txt` 缺一即失败，
+且 `VERSION == manifest.app.tag == CORPS_IMAGE_TAG`、`manifest.app.digest` 必须与
+`IMAGE-DIGESTS.txt` 一致。未通过校验前不得启动容器、不得写 `deploy/VERSION`。
 
 ---
 

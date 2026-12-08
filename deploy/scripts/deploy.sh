@@ -6,7 +6,7 @@
 #   1. 跑 preflight.sh（不通过就不许动生产）
 #   2. 记录当前 tag 到 deploy/VERSION.previous（回滚依据）
 #   3. 触发一次备份（上线前留还原点；首装无 schema 可备，跳过）
-#   4. docker compose pull app
+#   4. 按 IMAGE_SOURCE 拉取 GHCR 或校验本地已加载镜像
 #   5. docker compose up -d --no-deps app（首装：完整 up -d 拉起全栈）
 #   6. 轮询健康检查，上限 120s
 #   7a. 通过 → 写 VERSION，退出 0
@@ -14,7 +14,7 @@
 #
 # 为什么第 1–4 步失败**不**回滚：这四步都不改动运行中的生产——preflight 只读、
 # VERSION.previous 是本地文件、备份只往备份目录写 .dump、pull 只动本地镜像缓存。
-# 那些时刻线上还是好的，而 rollback.sh 的动作是 pull + up -d --no-deps app，
+# 那些时刻线上还是好的，而 rollback.sh 的动作是镜像准备 + up -d --no-deps app，
 # 只会把一个健康的 app 重启一遍，再打一行"已回滚，线上恢复到部署前状态"的误导日志。
 # 因此自动回滚的装备点放在第 5 步（第一次真正改动运行态的命令）之前。
 #
@@ -55,6 +55,7 @@ done
 #    这个缺口因此一直没被发现——部署链是"PR 全绿、合并后才炸"的典型。
 # 放在参数解析之后：--help 不该要求 .env.prod 存在。
 load_prod_env
+validate_image_source
 
 # 记录本次部署的起始 tag，供自动回滚使用
 # 在任何可能失败的步骤之前赋值——若在赋值前就崩，自动回滚无据可依
@@ -107,6 +108,81 @@ trigger_rollback() {
   fi
 }
 
+# local 模式离线包校验：完整性 → 版本一致 → 清单/digest 一致。
+# 只校验、不 docker load：装载是可逆性敏感动作，必须由操作者显式执行。
+verify_offline_bundle() {
+  local tag="$1"
+  local bundle="${OFFLINE_BUNDLE_DIR:-}"
+  local bundle_version manifest_check
+
+  [[ -n "${bundle}" && -d "${bundle}" ]] || die 2 "IMAGE_SOURCE=local 要求 OFFLINE_BUNDLE_DIR 非空且目录存在（当前：${bundle:-<空>}）"
+
+  [[ -f "${bundle}/SHA256SUMS" ]] || die 2 "离线包缺少 SHA256SUMS：${bundle}"
+  if ! (cd "${bundle}" && sha256sum -c SHA256SUMS); then
+    die 1 "离线包 SHA256SUMS 校验失败（未动生产，不回滚）"
+  fi
+
+  [[ -f "${bundle}/VERSION" ]] || die 2 "离线包缺少 VERSION：${bundle}"
+  bundle_version="$(tr -d '\r\n' < "${bundle}/VERSION")"
+  [[ "${bundle_version}" == "${tag}" ]] || die 2 "离线包 VERSION=${bundle_version:-<空>} 与 CORPS_IMAGE_TAG=${tag} 不一致"
+
+  [[ -f "${bundle}/manifest.json" ]] || die 2 "离线包缺少 manifest.json：${bundle}"
+  [[ -f "${bundle}/IMAGE-DIGESTS.txt" ]] || die 2 "离线包缺少 IMAGE-DIGESTS.txt：${bundle}"
+
+  manifest_check="$(python3 -c '
+import json, os, re, sys
+
+bundle, tag, repo = sys.argv[1], sys.argv[2], sys.argv[3]
+try:
+    with open(os.path.join(bundle, "manifest.json"), encoding="utf-8") as fh:
+        manifest = json.load(fh)
+except Exception as exc:
+    sys.stderr.write("manifest.json 解析失败: %s\n" % exc)
+    sys.exit(1)
+
+app = manifest.get("app") or {}
+m_repo, m_tag, m_digest = app.get("repo"), app.get("tag"), app.get("digest")
+if not all(isinstance(v, str) and v for v in (m_repo, m_tag, m_digest)):
+    sys.stderr.write("manifest.json.app 缺少 repo/tag/digest\n")
+    sys.exit(1)
+if m_repo != repo:
+    sys.stderr.write("manifest.app.repo 与 CORPS_IMAGE_REPO 不一致: %s vs %s\n" % (m_repo, repo))
+    sys.exit(1)
+if m_tag != tag:
+    sys.stderr.write("manifest.app.tag 与 CORPS_IMAGE_TAG 不一致: %s vs %s\n" % (m_tag, tag))
+    sys.exit(1)
+if not re.fullmatch(r"sha256:[0-9a-f]{64}", m_digest):
+    sys.stderr.write("manifest.app.digest 格式非法: %s\n" % m_digest)
+    sys.exit(1)
+
+matched = 0
+try:
+    with open(os.path.join(bundle, "IMAGE-DIGESTS.txt"), encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            if parts[0] != m_repo or parts[1] != m_tag:
+                continue
+            matched += 1
+            if parts[2] != m_digest:
+                sys.stderr.write("IMAGE-DIGESTS.txt digest 与 manifest 不一致: %s\n" % parts[2])
+                sys.exit(1)
+except Exception as exc:
+    sys.stderr.write("IMAGE-DIGESTS.txt 读取失败: %s\n" % exc)
+    sys.exit(1)
+
+if matched == 0:
+    sys.stderr.write("IMAGE-DIGESTS.txt 未找到 app repo/tag 对应行\n")
+    sys.exit(1)
+print("manifest/IMAGE-DIGESTS 校验通过")
+' "${bundle}" "${tag}" "${CORPS_IMAGE_REPO}")" || die 1 "离线包清单校验失败（未动生产，不回滚）"
+  log_ok "${manifest_check}"
+}
+
 # ── 1. preflight ─────────────────────────────────────────────────────────────
 if (( SKIP_PREFLIGHT == 0 )); then
   log_step "1/7 部署前置校验"
@@ -146,10 +222,10 @@ log_ok "目标版本：${TARGET_TAG}"
 # ── 3. 上线前备份 ────────────────────────────────────────────────────────────
 # 为什么不直接部署：镜像 tag 回退只回退代码。schema 变了就是不可逆的，
 # 那一刻唯一的还原点就是这次部署前的备份。
-# 顺序在 pull 之前：备份要早于任何状态变更，否则"备份"里可能已含新 schema。
+# 顺序在镜像准备之前：备份要早于任何状态变更，否则"备份"里可能已含新 schema。
 #
-# ⛔ 本步骤失败**不回滚**：此刻还没碰过生产（pull / up 都在后面），
-#    而 rollback.sh 的动作是 pull + up -d --no-deps app —— 那只会把一个
+# ⛔ 本步骤失败**不回滚**：此刻还没碰过生产（镜像准备 / up 都在后面），
+#    而 rollback.sh 的动作是镜像准备 + up -d --no-deps app —— 那只会把一个
 #    健康活着的 app 重启一遍，再打一行"已回滚，线上恢复到部署前状态"的误导日志。
 #    备份失败时线上本来就是好的，回滚是纯破坏。直接退出即可。
 log_step "3/7 上线前备份"
@@ -218,12 +294,17 @@ else
   log_ok "备份完成：${_bf}（${_bf_size}）"
 fi
 
-# ── 4. 拉取镜像 ──────────────────────────────────────────────────────────────
-log_step "4/7 拉取镜像 ghcr.io/levango7/corps:${TARGET_TAG}"
-log_warn "GHCR 在国内访问不稳定；若此处超时，先配置镜像加速再重试（README §3）"
-if ! corpse_compose pull app; then
-  # 拉取只动本地镜像缓存，没碰运行中的容器——不需要回滚
-  die 1 "镜像拉取失败（未动生产，不回滚）"
+# ── 4. 准备镜像 ──────────────────────────────────────────────────────────────
+if [[ "${IMAGE_SOURCE}" == "local" ]]; then
+  verify_offline_bundle "${TARGET_TAG}"
+  log_step "4/7 校验本地镜像 ghcr.io/levango7/corps:${TARGET_TAG}（IMAGE_SOURCE=local，不访问 GHCR）"
+else
+  log_step "4/7 拉取镜像 ghcr.io/levango7/corps:${TARGET_TAG}"
+  log_warn "GHCR 在国内访问不稳定；若此处超时，先配置镜像加速再重试（README §3）"
+fi
+# 镜像准备只动本地镜像缓存，没碰运行中的容器——不需要回滚
+if ! pull_or_load_app; then
+  die 1 "镜像准备失败（未动生产，不回滚）"
 fi
 log_ok "镜像就绪"
 
@@ -235,7 +316,7 @@ AUTO_ROLLBACK_ARMED=1
 if (( _first_install == 1 )); then
   # 首装：栈里什么都没有，--no-deps 没有任何保护对象；且 db 不起来 app 连不上库，
   # 健康检查必红。完整拉起全部服务（db/redis/livekit/caddy/app/cron/backup）。
-  # 镜像已在第 4 步 pull 过（app 与 cron 同镜像），这里不会现场 build。
+  # 镜像已在第 4 步就绪（app 与 cron 同镜像），这里不会现场 build。
   log_step "5/7 首次部署：完整拉起全部服务"
   if ! corpse_compose up -d; then
     die 1 "首次部署起栈失败（没有旧版本可回滚）——查：docker compose ... ps && docker logs <起不来的服务> --tail 50"

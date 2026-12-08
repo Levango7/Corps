@@ -9,7 +9,7 @@
 # 三个都拿不到就退出，不猜。
 #
 # AC-02：必须在 5 分钟内恢复该 tag 且 /api/health 返回 status=="ok"。
-# 序列：pull → up -d --no-deps app → 轮询健康检查 → 更新 VERSION
+# 序列：镜像准备 → up -d --no-deps app → 轮询健康检查 → 更新 VERSION
 #
 # ⛔ 硬约束：本脚本**只回滚镜像，不回滚数据库**。
 #    prisma migrate deploy 是单向的：入口脚本每次启动只前滚，回退镜像 tag
@@ -37,6 +37,11 @@ for arg in "$@"; do
     *) TARGET_TAG="$arg" ;;
   esac
 done
+
+# 读取 .env.prod 中的 IMAGE_SOURCE / OFFLINE_BUNDLE_DIR；显式命令行/环境注入优先。
+# 不参与目标 tag 选择，保持原有"参数 → VERSION.previous → 显式指定"的口径。
+load_prod_env
+validate_image_source
 
 # ── 1. 确定目标 tag ──────────────────────────────────────────────────────────
 log_step "1/4 确定回滚目标"
@@ -79,11 +84,16 @@ if [[ "${TARGET_TAG}" == "${CURRENT_TAG}" ]]; then
   log_warn "目标与当前版本相同（${TARGET_TAG}）——继续执行会重建同版本容器"
 fi
 
-# ── 2. 拉取目标镜像 ──────────────────────────────────────────────────────────
-log_step "2/4 拉取镜像 ghcr.io/levango7/corps:${TARGET_TAG}"
-if ! corpse_compose pull app; then
-  die 1 "目标镜像拉取失败，回滚中止
-       若该 tag 已被 GHCR 清理或仓库改名，需改用 sha-<hash> tag 或从备份重装镜像"
+# ── 2. 准备目标镜像 ──────────────────────────────────────────────────────────
+if [[ "${IMAGE_SOURCE}" == "local" ]]; then
+  log_step "2/4 校验本地镜像 ghcr.io/levango7/corps:${TARGET_TAG}（IMAGE_SOURCE=local，不拉取 GHCR）"
+else
+  log_step "2/4 拉取镜像 ghcr.io/levango7/corps:${TARGET_TAG}"
+fi
+if ! pull_or_load_app; then
+  die 1 "目标镜像不可用，回滚中止
+       GHCR 模式：该 tag 可能已被清理或仓库改名，需改用 sha-<hash> tag；
+       local 模式：请先按离线包说明显式 docker load 对应 tag（脚本不自动装载）"
 fi
 log_ok "镜像就绪"
 

@@ -44,6 +44,26 @@ ok() {
   log_ok "$1"
 }
 
+# 镜像引用校验：ghcr 分支保持原有 ghcr.io/*:* 口径；local 分支只放行
+# ghcr.io/levango7/corps:<non-latest-tag>，不放宽到任意仓库、不解除拒 latest。
+validate_image_ref() {
+  local ref="$1" source="$2"
+  # latest 是两种来源共同的红线：即便 ghcr 正则匹配，也不能放过可变引用。
+  case "${ref}" in
+    *:latest|*/latest|*@latest) return 1 ;;
+  esac
+  case "${source}" in
+    ghcr)
+      [[ "${ref}" == ghcr.io/*:* ]] || return 1
+      ;;
+    local)
+      [[ "${ref}" =~ ^ghcr\.io/levango7/corps:[A-Za-z0-9._-]+$ ]] || return 1
+      [[ "${ref}" != "ghcr.io/levango7/corps:latest" ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # ── 0. 环境加载 ──────────────────────────────────────────────────────────────
 log_step "0/12 加载生产环境变量"
 if [[ ! -f "${CORPS_ENV_PROD}" ]]; then
@@ -54,6 +74,12 @@ if [[ ! -f "${CORPS_ENV_PROD}" ]]; then
 fi
 load_prod_env
 ok "已加载 ${CORPS_ENV_PROD}"
+
+# IMAGE_SOURCE 非法必须在这里挡下：否则下面的分支会把它当 ghcr 放行。
+case "${IMAGE_SOURCE}" in
+  ghcr|local) ;;
+  *) fail "IMAGE_SOURCE 只接受 local|ghcr（当前：${IMAGE_SOURCE:-<空>}）" ;;
+esac
 
 # ── 1. 镜像 tag ──────────────────────────────────────────────────────────────
 log_step "1/12 镜像 tag"
@@ -154,12 +180,23 @@ if [[ "${RENDER_OK}" == "1" ]]; then
        2C4G 机器上 next build 峰值内存超限会触发 OOM Killer，
        表现为构建中途被杀或整机卡死。检查 overlay 中 app.build 是否为 !reset null"
   fi
-  # 顺带确认镜像确实指向 GHCR 预构建产物
-  if [[ "${APP_IMAGE}" == ghcr.io/*:* ]]; then
-    ok "app.image=${APP_IMAGE}（GHCR 带 tag）"
+  # 镜像来源：ghcr 保持原正则；local 只放行受控 repo + 非 latest tag，
+  # 且必须同时具备非空非 latest 的 CORPS_IMAGE_TAG 与存在的离线包目录。
+  # app/cron 一致性是两种模式共同的红线，放在分支外统一断言。
+  if [[ "${IMAGE_SOURCE}" == "local" ]]; then
+    if [[ -z "${CORPS_IMAGE_TAG:-}" || "${CORPS_IMAGE_TAG}" == "latest" ]]; then
+      fail "IMAGE_SOURCE=local 要求 CORPS_IMAGE_TAG 非空且非 latest（当前：${CORPS_IMAGE_TAG:-<空>}）"
+    fi
+    if [[ -z "${OFFLINE_BUNDLE_DIR:-}" || ! -d "${OFFLINE_BUNDLE_DIR}" ]]; then
+      fail "IMAGE_SOURCE=local 要求 OFFLINE_BUNDLE_DIR 非空且目录存在（当前：${OFFLINE_BUNDLE_DIR:-<空>}）"
+    fi
+  fi
+  if validate_image_ref "${APP_IMAGE}" "${IMAGE_SOURCE}"; then
+    ok "app.image=${APP_IMAGE}（IMAGE_SOURCE=${IMAGE_SOURCE}）"
   else
-    fail "app.image=${APP_IMAGE:-<空>} 不是 ghcr.io/<repo>:<tag> 形式
-       固定 GHCR + 显式 tag 是回滚能力的前提：deploy.sh 依赖 tag 做版本切换与回退"
+    fail "app.image=${APP_IMAGE:-<空>} 不符合 IMAGE_SOURCE=${IMAGE_SOURCE} 的镜像策略
+       ghcr：保持 ghcr.io/<repo>:<tag>；local：仅 ghcr.io/levango7/corps:<non-latest-tag>
+       固定仓库 + 显式 tag 是回滚能力的前提：deploy.sh 依赖 tag 做版本切换与回退"
   fi
   if [[ "${CRON_IMAGE}" == "${APP_IMAGE}" ]]; then
     ok "cron.image 与 app 同 tag（避免跨版本路由不兼容静默 404）"
