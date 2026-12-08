@@ -21,14 +21,19 @@ import { logger } from "@/lib/logger";
 // ---------------------------------------------------------------------------
 
 /**
- * 空串必须视为「未配置」——所以这里用 `||` 而不是 `??`。
+ * 空串视为「未配置」用 `||`，但两个 BASE_URL 的**保护范围不一样**，别一概而论：
  *
- * `??` 只在 null/undefined 时回退，空串会原样传给 SDK；而空串是**最常见的注入形态**：
- * compose 的 `${VAR:-}`、`--env-file` 里写 `VAR=`、`export VAR=""` 都会得到 ""。
- * @ai-sdk/openai v4 的 createOpenAI({ baseURL: "" }) 在**模块顶层**就抛
- * InvalidArgumentError: baseURL must be a non-empty string ⇒ 所有 import 本模块的
- * 路由在加载阶段即异常，/api/v1/ai/** 全部 500（2026-12-07 实测复现）。
- * apiKey 同理由 `?? ""` 改为 `|| ""`：两者结果等价，但保持同一语义，
+ * - DEEPSEEK_BASE_URL：下面的 `||` 就是完整兜底。compose 的 `${VAR:-}`、
+ *   `.env` 里写 `VAR=`、`export VAR=""` 都会得到 ""，`??` 不会回退而 `||` 会。
+ * - OPENAI_BASE_URL：**本文件的 `||` 只保护下面我们自己的 createOpenAI 调用**。
+ *   @ai-sdk/openai 在**模块加载阶段**就执行 `const openai = createOpenAI()`
+ *   （dist/index.js:13624），内部直接读 process.env.OPENAI_BASE_URL；若它是空串，
+ *   在 import 时即抛 InvalidArgumentError: baseURL must be a non-empty string，
+ *   早于本模块体执行 ⇒ 所有 import 本文件的路由加载即 500（2026-12-07 实测）。
+ *   所以 env 模板（.env.example / deploy/.env.prod.example）必须给它**非空字面值**，
+ *   compose 的 `${VAR:-default}` 只覆盖容器路径，本机 npm 运行靠模板值。
+ *
+ * apiKey 同理由 `?? ""` 改为 `|| ""`：结果等价，但保持同一语义，
  * 避免后人误读成"空串与未设置是两种不同状态"。
  */
 
