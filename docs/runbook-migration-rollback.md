@@ -130,8 +130,10 @@ curl -fsS http://127.0.0.1/api/health | grep '"status":"ok"' # 健康检查
   **期间的全部业务数据都会没**。这种情况先评估窗口大小，必要时从每日备份
   `corps-*.dump` 里挑一份更接近"回退决定时刻"的、且 schema 兼容旧镜像的快照，
   并与业务 owner 确认可接受的丢失量后再执行 `--force`。
-- 兜底：`--force` 前脚本自动打的 `pg_dump --format=custom` 快照保留了"恢复前"的完整状态，
-  事后需要找回丢失写入时从这里捞。
+- 兜底：`--force` 前脚本自动打的 `pg_dump --format=custom` 快照只含 `corps` 库的
+  表结构与数据，**不含数据库角色、ACL/GRANT 与其它全局对象**，不是"整实例完整状态"；
+  事后需要找回丢失写入时从这里捞。角色由容器 entrypoint 执行的 `db/rls-activate.sql`
+  幂等 `CREATE ROLE corps_app` 补齐，但该环节尚未在隔离演练中验证。
 
 ## 4. 带删数据迁移上生产前的检查单
 

@@ -340,7 +340,8 @@ if ! corpse_compose exec -T db pg_restore \
   log_error "恢复过程中报错"
   die 1 "恢复未完成——生产库 ${PROD_DB} 处于部分恢复状态
        ⛔ 立即用恢复前备份回退（同样走 custom 恢复链）：
-         docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d postgres -tAc \"DROP DATABASE IF EXISTS ${PROD_DB}; CREATE DATABASE ${PROD_DB};\"
+         docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d postgres -tAc \"DROP DATABASE IF EXISTS ${PROD_DB};\"
+         docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d postgres -tAc \"CREATE DATABASE ${PROD_DB};\"
          docker compose ... exec -T db pg_restore --format=custom --no-owner --no-privileges --clean --if-exists -U ${POSTGRES_USER:-postgres} -d ${PROD_DB} < ${_safety}
        或先看 pg_restore 错误输出确认恢复到哪一步，再决定是继续还是回退"
 fi
