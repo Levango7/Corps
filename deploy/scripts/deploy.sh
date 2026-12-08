@@ -303,7 +303,7 @@ else
   log_warn "GHCR 在国内访问不稳定；若此处超时，先配置镜像加速再重试（README §3）"
 fi
 # 镜像准备只动本地镜像缓存，没碰运行中的容器——不需要回滚
-if ! pull_or_load_app; then
+if ! pull_or_load_app "${TARGET_TAG}"; then
   die 1 "镜像准备失败（未动生产，不回滚）"
 fi
 log_ok "镜像就绪"

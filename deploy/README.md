@@ -104,6 +104,7 @@ bash deploy/scripts/preflight.sh
 bash deploy/scripts/deploy.sh
 
 # 回滚同样不 pull；目标 tag 必须来自保留的离线包版本
+# local 回滚不跑 manifest/SHA256SUMS 校验，操作者需自行确认 tar 来源与 tag
 bash deploy/scripts/rollback.sh <上一版本tag>
 ```
 

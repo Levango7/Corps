@@ -155,21 +155,24 @@ validate_image_source() {
   esac
 }
 
-# 按 IMAGE_SOURCE 准备 app 镜像：
+# 按 IMAGE_SOURCE 准备 app 镜像。tag 必须由调用方显式传入（部署/回滚各自算出的目标）；
+# ghcr 分支不使用它，仍由 compose/env 决定 pull 的引用；local 分支用它做 inspect。
 #   ghcr  → 保持原 corpse_compose pull app 语义；
 #   local → 不拉公网，只校验本地已加载镜像。docker load 由操作者显式执行，
 #           脚本不自动装载（装载是可逆性敏感动作，见 README 离线交付章节）。
 pull_or_load_app() {
+  local tag="${1:-}"
   local image_repo="${CORPS_IMAGE_REPO}"
-  local tag="${CORPS_IMAGE_TAG:-}"
 
   case "${IMAGE_SOURCE}" in
     ghcr)
       corpse_compose pull app
       ;;
     local)
-      [[ -n "${tag}" ]] || die 2 "IMAGE_SOURCE=local 但 CORPS_IMAGE_TAG 未设置，无法校验本地镜像"
+      [[ -n "${tag}" ]] || die 2 "pull_or_load_app 缺少显式 tag 参数，无法校验本地镜像"
       [[ "${tag}" != "latest" ]] || die 2 "IMAGE_SOURCE=local 拒绝 latest tag（可变引用，无法回滚钉版）"
+      # 只放行 SOP 钉版仓库；禁止 docker.io/evil/corps 这类假安全感场景。
+      [[ "${image_repo}" == "ghcr.io/levango7/corps" ]] || die 2 "IMAGE_SOURCE=local 仅允许 CORPS_IMAGE_REPO=ghcr.io/levango7/corps（当前：${image_repo}）"
       if ! docker image inspect "${image_repo}:${tag}" >/dev/null 2>&1; then
         die 1 "本地镜像 ${image_repo}:${tag} 不存在。请先执行：docker load -i \${OFFLINE_BUNDLE_DIR}/images/corps-app-cron-${tag}.tar（装载须由操作者显式完成）"
       fi

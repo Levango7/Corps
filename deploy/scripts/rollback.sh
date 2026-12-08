@@ -87,10 +87,11 @@ fi
 # ── 2. 准备目标镜像 ──────────────────────────────────────────────────────────
 if [[ "${IMAGE_SOURCE}" == "local" ]]; then
   log_step "2/4 校验本地镜像 ghcr.io/levango7/corps:${TARGET_TAG}（IMAGE_SOURCE=local，不拉取 GHCR）"
+  # 本地回滚不做 manifest 校验，需操作者自行确认 tar 来源与 tag。
 else
   log_step "2/4 拉取镜像 ghcr.io/levango7/corps:${TARGET_TAG}"
 fi
-if ! pull_or_load_app; then
+if ! pull_or_load_app "${TARGET_TAG}"; then
   die 1 "目标镜像不可用，回滚中止
        GHCR 模式：该 tag 可能已被清理或仓库改名，需改用 sha-<hash> tag；
        local 模式：请先按离线包说明显式 docker load 对应 tag（脚本不自动装载）"
