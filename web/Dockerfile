@@ -34,8 +34,8 @@ RUN corepack enable pnpm
 # pnpm-workspace.yaml 必须与 lockfile 一同进入构建：其 overrides 参与了
 # lockfile 的生成（ERR_PNPM_LOCKFILE_CONFIG_MISMATCH：缺它时 package.json
 # 的 overrides 与 lockfile 记录不一致，frozen install 拒绝执行）
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
-COPY prisma ./prisma
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+COPY web/prisma ./prisma
 # pnpm 11 默认会拒绝运行 prisma/esbuild/sharp 等的构建脚本并报错；
 # 用 --ignore-scripts 跳过所有构建脚本，后面手动 prisma generate 生成客户端。
 RUN pnpm install --frozen-lockfile --ignore-scripts
@@ -53,7 +53,7 @@ FROM ${NODE_IMAGE} AS builder
 WORKDIR /app
 RUN corepack enable pnpm
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY web/ .
 # prebuild 脚本依赖仓库根 design/ 目录（不在 web/ 构建上下文内），会失败；
 # 故直接调用 next build 跳过 prebuild 钩子，复用已存在的 app/design-tokens.css
 # （在构建前由 CI/部署脚本从 ../design/design-tokens.css 同步）。
@@ -110,13 +110,16 @@ COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 
 # 迁移文件 + schema（用于启动时 prisma migrate deploy）
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+# entrypoint 在 RLS_ACTIVATE=true 时用 psql 读取这两个 SQL；构建上下文已上移到
+# 仓库根（./web → .），必须从根视角 COPY，否则镜像内缺文件导致 app 启动即退出。
+COPY --chown=nextjs:nodejs db/rls-activate.sql db/rls-set-app-password.sql ./db/
 # Prisma 7：CLI 配置主入口（datasource.url 的唯一来源），migrate deploy 必需
 COPY --from=builder --chown=nextjs:nodejs /app/prisma.config.ts ./prisma.config.ts
 
 # 入口脚本：先执行 prisma migrate deploy，再启动 Next.js
-COPY --chown=nextjs:nodejs docker/entrypoint.sh ./entrypoint.sh
+COPY --chown=nextjs:nodejs web/docker/entrypoint.sh ./entrypoint.sh
 # cron 调度入口（compose 的 cron 服务复用本镜像，entrypoint 指到此脚本）
-COPY --chown=nextjs:nodejs docker/entrypoint-cron.sh ./entrypoint-cron.sh
+COPY --chown=nextjs:nodejs web/docker/entrypoint-cron.sh ./entrypoint-cron.sh
 RUN chmod +x ./entrypoint.sh ./entrypoint-cron.sh
 
 # IM 附件的本地存储目录必须在 USER 切换前建好并交给 nextjs 拥有。

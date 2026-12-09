@@ -46,6 +46,11 @@ for arg in "$@"; do
   esac
 done
 
+# 备份目录等参数来自 .env.prod；必须先加载，否则 --list / --force 一律只看默认
+# /opt/corps/backups，自定义 BACKUP_DIR 部署下会误报"无可用备份"。
+# --help 已在参数循环内 exit 0，不会走到这里。
+load_prod_env
+
 # 生产库名与临时库名
 PROD_DB="${POSTGRES_DB:-corps}"
 CHECK_DB="${RESTORE_CHECK_DB:-corps_restore_check}"

@@ -98,6 +98,11 @@ if ! pull_or_load_app "${TARGET_TAG}"; then
 fi
 log_ok "镜像就绪"
 
+# compose 按 CORPS_IMAGE_TAG 渲染 app 镜像 tag；只写 deploy/VERSION 不切容器镜像，
+# 会出现"VERSION 已是目标 tag、实际仍跑旧镜像"的假绿回滚。此处显式导出目标 tag，
+# 覆盖 .env.prod 的旧值，确保 up -d --no-deps app 真正拉起回滚版本。
+export CORPS_IMAGE_TAG="${TARGET_TAG}"
+
 # ── 3. 切回旧版本 ────────────────────────────────────────────────────────────
 log_step "3/4 切换容器到 ${TARGET_TAG}"
 # --no-deps：不动 db/redis。回滚时碰数据库容器只会制造额外故障面。

@@ -1,0 +1,59 @@
+# 构建上下文已上移到仓库根；本文件按根路径匹配。
+# 必须保留：db/rls-*.sql、web/app/design-tokens.css、web/prisma/**、
+# web/docker/entrypoint*.sh、web/package.json、web/pnpm-lock.yaml、
+# web/pnpm-workspace.yaml（entrypoint 与 standalone 构建都依赖它们）。
+
+# 版本控制
+.git
+.gitattributes
+.gitignore
+
+# 依赖与构建产物（构建时重新生成）
+node_modules
+web/node_modules
+**/node_modules
+.next
+web/.next
+**/.next
+coverage
+web/coverage
+**/coverage
+*.tsbuildinfo
+**/*.tsbuildinfo
+
+# 环境变量文件（运行时由 compose/env 注入）
+.env
+.env*
+**/.env
+**/.env*
+
+# 日志与临时文件
+*.log
+**/*.log
+tmp
+restore-rehearsal*
+
+# 测试与脚本
+tests
+web/tests
+**/tests
+e2e*
+web/e2e*
+**/e2e*
+
+# 文档（构建不需要）
+*.md
+**/*.md
+
+# 非 app 镜像需要的目录与交付物
+deploy/
+docs/
+tools/
+design/
+*.tar
+*.dump
+
+# IDE / OS
+.DS_Store
+.vscode
+.idea

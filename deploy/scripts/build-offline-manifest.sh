@@ -32,7 +32,9 @@ OUT_DIR="$5"
   die "VERSION must be v* semver or sha-<hash>: ${VERSION}"
 
 # Keep interpolated values safe inside the JSON heredoc.
-[[ "${REF}" =~ ^[A-Za-z0-9._/@+-]+$ ]] || die "REF has unsupported characters: ${REF}"
+# REF 可能是带 tag 的完整引用（如 ghcr.io/levango7/corps:v0.9.1），冒号须放行；
+# 这里只做 JSON heredoc 的字符串插值，不含 shell 元字符即可（冒号置于字符类末尾）。
+[[ "${REF}" =~ ^[A-Za-z0-9._/@+:-]+$ ]] || die "REF has unsupported characters: ${REF}"
 [[ "${COMMIT_SHA}" =~ ^[0-9a-f]{7,40}$ ]] || die "COMMIT_SHA must be a hex sha: ${COMMIT_SHA}"
 [[ "${DIGEST}" =~ ^sha256:[0-9a-f]{64}$ ]] ||
   die "DIGEST must match ^sha256:[0-9a-f]{64}$: ${DIGEST}"
@@ -99,7 +101,12 @@ EOF
 log "writing SHA256SUMS (excluding itself)"
 (
   cd "${OUT_DIR}"
-  find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS
+  : > SHA256SUMS
+  # Git Bash 大 env 下 xargs -0 会报 "environment is too large for exec"；
+  # NUL 分隔 + while 循环逐个算，避开 argv/env 大小限制，输出格式不变。
+  while IFS= read -r -d '' f; do
+    sha256sum "$f" >> SHA256SUMS
+  done < <(find . -type f ! -name SHA256SUMS -print0 | sort -z)
 )
 
 log "offline metadata ready in ${OUT_DIR}"
