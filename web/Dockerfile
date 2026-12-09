@@ -54,9 +54,9 @@ WORKDIR /app
 RUN corepack enable pnpm
 COPY --from=deps /app/node_modules ./node_modules
 COPY web/ .
-# prebuild 脚本依赖仓库根 design/ 目录（不在 web/ 构建上下文内），会失败；
-# 故直接调用 next build 跳过 prebuild 钩子，复用已存在的 app/design-tokens.css
-# （在构建前由 CI/部署脚本从 ../design/design-tokens.css 同步）。
+# prebuild 脚本依赖仓库根 design/design-tokens.css；构建上下文已上移到仓库根，
+# 但根 .dockerignore 有意排除 design/，故仍直接调用 next build 跳过 prebuild
+# 钩子，复用已提交的 app/design-tokens.css（由 CI 门禁保证与 design/ 一致）。
 RUN npx next build
 # Prisma 引擎二进制（.node）不会被 Next.js standalone 自动追踪，需手动复制到 standalone。
 # 用 find 定位引擎目录（pnpm 把它放在 .pnpm/@prisma+engines@.../node_modules/@prisma/engines）
