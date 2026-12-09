@@ -122,8 +122,8 @@ services:
   # ─── Next.js 应用 ──────────────────────────────────────────────────────────
   app:
     build:
-      context: ./web
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: web/Dockerfile
     image: corps-web:latest
     container_name: corps-app
     restart: unless-stopped

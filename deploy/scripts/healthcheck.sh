@@ -25,29 +25,20 @@
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh"
 
 # ── 目标 URL 解析 ────────────────────────────────────────────────────────────
-# 优先级：命令行参数 > HEALTHCHECK_URL 环境变量 > 从 .env.prod 的
-# NEXT_PUBLIC_APP_URL 拼出。
-# 生产上从公网探测会**刻意**被 Caddy 拒绝（Caddyfile.d/10-app.conf 对
-# /api/health 返回 403，避免泄露 db 状态），所以默认探测走服务器本地回环，
-# 而不是 NEXT_PUBLIC_APP_URL 的公网地址。这是设计如此，不是 bug。
-HEALTH_URL="${1:-${HEALTHCHECK_URL:-}}"
-
-if [[ -z "${HEALTH_URL}" ]]; then
+# 优先级：命令行参数 > HEALTHCHECK_URL 环境变量 > .env.prod > 本地回环。
+# 生产默认回环是因为 Caddy 对公网 /api/health 返回 403（不泄露 db 状态）；
+# 打 http://127.0.0.1/api/health（Caddy 80 口）还能顺带验证反代活着。
+# .env.prod 必须先加载再解析 HEALTH_URL，否则其中的 HEALTHCHECK_URL 永远不生效。
+if [[ -z "${1:-}" ]]; then
   if [[ -f "${CORPS_ENV_PROD}" ]]; then
     load_prod_env
-    # 本地探测一律打回环 http://127.0.0.1/api/health（即 Caddy 的 80 口）：
-    # 贴近真实入口路径，能顺带验证反代活着。
-    # 历史写法在这里按 CORPS_SITE_ADDRESS 的主机名有没有点分号分了两支，
-    # 但两支赋值完全相同（死分支，已删）。
-    # 也不能改用 NEXT_PUBLIC_APP_URL 的公网地址：生产上 Caddy 对公网
-    # /api/health 返回 403（不泄露 db 状态），探测必然失败。
-    HEALTH_URL="http://127.0.0.1/api/health"
   else
     die 2 "无法确定探测地址：未传参数且缺少 ${CORPS_ENV_PROD}
        用法：bash deploy/scripts/healthcheck.sh <完整 URL>
        例：  bash deploy/scripts/healthcheck.sh http://127.0.0.1:3000/api/health"
   fi
 fi
+HEALTH_URL="${1:-${HEALTHCHECK_URL:-http://127.0.0.1/api/health}}"
 
 TIMEOUT="${CORPS_HEALTH_TIMEOUT}"
 log_step "健康检查：${HEALTH_URL}（上限 ${TIMEOUT}s）"

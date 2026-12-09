@@ -78,6 +78,10 @@ if [[ "${TARGET_TAG}" == "latest" ]]; then
 fi
 
 CURRENT_TAG="$(read_current_version)"
+# compose 按 CORPS_IMAGE_TAG 渲染 app 镜像 tag；必须在 prepare/pull 之前导出，
+# 否则 ghcr 分支的 compose pull 仍按 .env.prod 旧 tag 拉取（日志写目标 tag、实际拉当前版本）。
+# 只写 deploy/VERSION 不会切换容器镜像，会造成"VERSION 已换、镜像未换"的假绿。
+export CORPS_IMAGE_TAG="${TARGET_TAG}"
 log_ok "回滚目标：${TARGET_TAG}（当前：${CURRENT_TAG}）"
 
 if [[ "${TARGET_TAG}" == "${CURRENT_TAG}" ]]; then

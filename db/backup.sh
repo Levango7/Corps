@@ -15,6 +15,7 @@
 #   BACKUP_INTERVAL_SECONDS     可选，默认 86400（每日一次）
 #   BACKUP_RETENTION_DAYS       可选，默认 7
 #   BACKUP_DIR                  可选，默认 /backups
+#   BACKUP_SCHEMA_POLL_SECONDS  可选，默认 30（等待 prisma migrate deploy 建表的轮询间隔）
 #
 # 恢复方式见 db/restore.sh
 # ===========================================================================
@@ -39,6 +40,16 @@ mkdir -p "$BACKUP_DIR"
 echo "[backup] 启动：目录=$BACKUP_DIR 间隔=${INTERVAL}s 保留=${RETENTION}天"
 
 while true; do
+  # db healthy 只表示 postgres 可接受连接，不代表 prisma migrate deploy 已完成。
+  # 演练中首轮立即 pg_dump 产出 1.7K 空库 dump，restore --dry-run 核心表检查失败；
+  # 以 users 表作为 schema 就绪信号，未就绪就跳过本轮，不生成 .dump。
+  schema_ready="$(psql "$DUMP_URL" -tAc "SELECT to_regclass('public.users') IS NOT NULL" 2>/dev/null || true)"
+  if [ "$schema_ready" != "t" ]; then
+    echo "[backup] $(date -Iseconds) 警告：public.users 尚未创建（migrate deploy 未完成），跳过本轮备份" >&2
+    sleep "${BACKUP_SCHEMA_POLL_SECONDS:-30}"
+    continue
+  fi
+
   ts="$(date +%Y%m%d-%H%M%S)"
   target="$BACKUP_DIR/corps-$ts.dump"
   tmp="$target.partial"
