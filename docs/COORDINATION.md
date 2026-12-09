@@ -46,6 +46,7 @@
 | `zcode` | 并行会话 | `fix/task-conversation-dedup`（#66）等 | UI 修复批次（#50）+ 任务会话并发竞态去重（#66） | 均已合入 `main` |
 | `nex` | 并行会话（审查 / 修复） | `fix/im-realtime-polling-fallback`、`fix/im-realtime-notify` | IM 实时链路：5s 轮询兜底 + 新消息通知 | **已收工**：#65 / #67 已合入，领地已释放 |
 | `cline-coord` | 并行会话 | `chore/coordination-*`（#96 / #98 / #100 / #101 等） | 协作机制：§6 认领协议 → 存储搬分支 → §3/§4 防腐 → 执行器收尾 → preflight 增同机在制品交叉检查 | **#96 / #98 / #100 / #101 已合**；本分支见本 PR |
+| `corps-schema-conv` | 本会话 | `docs/prod-schema-rls-convergence` | 生产 schema 收敛 + RLS 全量激活执行清单（A 段） | 进行中：清单 PR 待审；B 段生产写待授权 |
 
 **两边方向的共同锚点是 `docs/decisions/ADR-014-三个major依赖升级.md`。**
 任何与该 ADR 冲突的升级动作都应先改 ADR，而不是先改代码。

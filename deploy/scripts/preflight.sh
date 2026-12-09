@@ -44,6 +44,26 @@ ok() {
   log_ok "$1"
 }
 
+# 镜像引用校验：ghcr 分支保持原有 ghcr.io/*:* 口径；local 分支只放行
+# ghcr.io/levango7/corps:<non-latest-tag>，不放宽到任意仓库、不解除拒 latest。
+validate_image_ref() {
+  local ref="$1" source="$2"
+  # latest 是两种来源共同的红线：即便 ghcr 正则匹配，也不能放过可变引用。
+  case "${ref}" in
+    *:latest|*/latest|*@latest) return 1 ;;
+  esac
+  case "${source}" in
+    ghcr)
+      [[ "${ref}" == ghcr.io/*:* ]] || return 1
+      ;;
+    local)
+      [[ "${ref}" =~ ^ghcr\.io/levango7/corps:[A-Za-z0-9._-]+$ ]] || return 1
+      [[ "${ref}" != "ghcr.io/levango7/corps:latest" ]] || return 1
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 # ── 0. 环境加载 ──────────────────────────────────────────────────────────────
 log_step "0/12 加载生产环境变量"
 if [[ ! -f "${CORPS_ENV_PROD}" ]]; then
@@ -54,6 +74,12 @@ if [[ ! -f "${CORPS_ENV_PROD}" ]]; then
 fi
 load_prod_env
 ok "已加载 ${CORPS_ENV_PROD}"
+
+# IMAGE_SOURCE 非法必须在这里挡下：否则下面的分支会把它当 ghcr 放行。
+case "${IMAGE_SOURCE}" in
+  ghcr|local) ;;
+  *) fail "IMAGE_SOURCE 只接受 local|ghcr（当前：${IMAGE_SOURCE:-<空>}）" ;;
+esac
 
 # ── 1. 镜像 tag ──────────────────────────────────────────────────────────────
 log_step "1/12 镜像 tag"
@@ -154,12 +180,23 @@ if [[ "${RENDER_OK}" == "1" ]]; then
        2C4G 机器上 next build 峰值内存超限会触发 OOM Killer，
        表现为构建中途被杀或整机卡死。检查 overlay 中 app.build 是否为 !reset null"
   fi
-  # 顺带确认镜像确实指向 GHCR 预构建产物
-  if [[ "${APP_IMAGE}" == ghcr.io/*:* ]]; then
-    ok "app.image=${APP_IMAGE}（GHCR 带 tag）"
+  # 镜像来源：ghcr 保持原正则；local 只放行受控 repo + 非 latest tag，
+  # 且必须同时具备非空非 latest 的 CORPS_IMAGE_TAG 与存在的离线包目录。
+  # app/cron 一致性是两种模式共同的红线，放在分支外统一断言。
+  if [[ "${IMAGE_SOURCE}" == "local" ]]; then
+    if [[ -z "${CORPS_IMAGE_TAG:-}" || "${CORPS_IMAGE_TAG}" == "latest" ]]; then
+      fail "IMAGE_SOURCE=local 要求 CORPS_IMAGE_TAG 非空且非 latest（当前：${CORPS_IMAGE_TAG:-<空>}）"
+    fi
+    if [[ -z "${OFFLINE_BUNDLE_DIR:-}" || ! -d "${OFFLINE_BUNDLE_DIR}" ]]; then
+      fail "IMAGE_SOURCE=local 要求 OFFLINE_BUNDLE_DIR 非空且目录存在（当前：${OFFLINE_BUNDLE_DIR:-<空>}）"
+    fi
+  fi
+  if validate_image_ref "${APP_IMAGE}" "${IMAGE_SOURCE}"; then
+    ok "app.image=${APP_IMAGE}（IMAGE_SOURCE=${IMAGE_SOURCE}）"
   else
-    fail "app.image=${APP_IMAGE:-<空>} 不是 ghcr.io/<repo>:<tag> 形式
-       固定 GHCR + 显式 tag 是回滚能力的前提：deploy.sh 依赖 tag 做版本切换与回退"
+    fail "app.image=${APP_IMAGE:-<空>} 不符合 IMAGE_SOURCE=${IMAGE_SOURCE} 的镜像策略
+       ghcr：保持 ghcr.io/<repo>:<tag>；local：仅 ghcr.io/levango7/corps:<non-latest-tag>
+       固定仓库 + 显式 tag 是回滚能力的前提：deploy.sh 依赖 tag 做版本切换与回退"
   fi
   if [[ "${CRON_IMAGE}" == "${APP_IMAGE}" ]]; then
     ok "cron.image 与 app 同 tag（避免跨版本路由不兼容静默 404）"
@@ -271,6 +308,58 @@ for key in POSTGRES_PASSWORD CORPS_APP_PASSWORD BETTER_AUTH_SECRET \
   done
 done
 ok "未发现已知坏值"
+
+# ── 8b. LiveKit 哨兵值检测（模板占位符 UNUSED_LIVEKIT_DISABLED）──────────────
+# 为什么模板必须写一个假值：根 docker-compose.yml 用 ${LIVEKIT_API_KEY:?...} 把这两项
+# 声明为**必填**，overlay 解除不了（Compose 对每个文件先插值再合并），不填连
+# `docker compose config` 都在渲染阶段失败。于是 deploy/.env.prod.example 写了显眼的
+# 哨兵值——但哨兵值是**全仓公开常量**：音视频 token 由它签发 = 任何人都能伪造凭证。
+# 因此这里必须把"模板照抄就能上线"这条路堵死。
+#
+# 「LiveKit 已启用」的判定口径与 Caddyfile.d/20-livekit.conf:19 完全一致：
+# 只有 CORPS_LIVEKIT_SITE_ADDRESS 非空时该站点才真被注册（空 site address 是合法空操作）。
+# 刻意**不用** LIVEKIT_UPSTREAM / LIVEKIT_URL 判定——两者在 compose 里都带默认值
+# （livekit:7880 / ws://livekit:7880），任何情况下都非空，拿它们当判据会永远误判为已启用。
+_LK_SENTINEL="UNUSED_LIVEKIT_DISABLED"
+_lk_enabled=""
+if [[ -n "${CORPS_LIVEKIT_SITE_ADDRESS:-}" ]]; then
+  _lk_enabled=1
+fi
+
+# 单键检测（用显式参数而非 ${!key}：set -u 下客户 .env.prod 缺该键会直接 unbound 退出）
+_lk_check_sentinel() {
+  local key="$1" val="$2"
+  [[ "${val}" == "${_LK_SENTINEL}" ]] || return 0
+  if [[ -n "${_lk_enabled}" ]]; then
+    fail "${key} 仍为模板哨兵值 ${_LK_SENTINEL}，但 LiveKit 已启用（CORPS_LIVEKIT_SITE_ADDRESS 非空）
+         该值是全仓共享的公开常量：用它签发音视频 token == 任何人都能伪造。
+         生成真值（两个都要换，且与 livekit.yaml 的 keys 段一致）：
+           LIVEKIT_API_KEY=\$(openssl rand -hex 24)
+           LIVEKIT_API_SECRET=\$(openssl rand -hex 24)"
+  else
+    log_warn "${key} 仍为模板哨兵值 ${_LK_SENTINEL}（LiveKit 未启用，不阻断）；启用音视频前必须换成真值：openssl rand -hex 24"
+  fi
+}
+
+_lk_check_sentinel LIVEKIT_API_KEY "${LIVEKIT_API_KEY:-}"
+_lk_check_sentinel LIVEKIT_API_SECRET "${LIVEKIT_API_SECRET:-}"
+# 收尾判定必须同时要求「非哨兵」与「非空」：两键都为空/未设置时，空串同样满足
+# "!= 哨兵"，只判哨兵会打印一条语义错误的 ok（虽然渲染阶段会因 ${VAR:?} 阻断，
+# 但那行 ok 会误导排障）。键缺失时按"未设置"报 warn —— 注意不是 fail，
+# 因为根 compose 的 `${LIVEKIT_API_KEY:?}` 已经在渲染阶段负责阻断。
+if [[ -n "${_lk_enabled}" ]]; then
+  if [[ -z "${LIVEKIT_API_KEY:-}" ]]; then
+    log_warn "LIVEKIT_API_KEY 未设置（LiveKit 已启用，部署会在 compose 渲染阶段被 \${VAR:?} 拒绝，属预期）"
+  fi
+  if [[ -z "${LIVEKIT_API_SECRET:-}" ]]; then
+    log_warn "LIVEKIT_API_SECRET 未设置（LiveKit 已启用，部署会在 compose 渲染阶段被 \${VAR:?} 拒绝，属预期）"
+  fi
+  if [[ -n "${LIVEKIT_API_KEY:-}" ]] && [[ -n "${LIVEKIT_API_SECRET:-}" ]] \
+     && [[ "${LIVEKIT_API_KEY}" != "${_LK_SENTINEL}" ]] \
+     && [[ "${LIVEKIT_API_SECRET}" != "${_LK_SENTINEL}" ]]; then
+    ok "LIVEKIT_API_KEY/SECRET 非空且非哨兵值（LiveKit 已启用）"
+  fi
+fi
 
 # ── 9. 磁盘余量 ──────────────────────────────────────────────────────────────
 # 阈值 20% 的理由：一次 pg_dump 逻辑备份 + 一次镜像 pull（各数百 MB 至 1GB）
