@@ -29,9 +29,9 @@
     "db:seed": "tsx prisma/seed.ts"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.125",
-    "@ai-sdk/provider": "4.0.39",
-    "@ai-sdk/react": "4.0.190",
+    "@ai-sdk/openai": "^4.0.129",
+    "@ai-sdk/provider": "4.0.40",
+    "@ai-sdk/react": "4.0.195",
     "@livekit/components-react": "^2.9.26",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
@@ -50,7 +50,7 @@
     "@tiptap/starter-kit": "^3.35.0",
     "@tiptap/suggestion": "^3.35.0",
     "@types/nodemailer": "^8.0.2",
-    "ai": "^7.0.183",
+    "ai": "^7.1.0",
     "bcryptjs": "^3.0.3",
     "better-auth": "1.7.27",
     "framer-motion": "^14.14.0",
