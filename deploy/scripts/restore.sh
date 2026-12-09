@@ -18,7 +18,7 @@
 #
 # 真实恢复的安全约束（--force 时全部生效）：
 #   - 必须先 --dry-run 验证过同一份备份文件
-#   - 恢复前自动再做一次当前生产库的 pg_dumpall（能恢复回去才允许往下走）
+#   - 恢复前自动再做一次当前生产库的 pg_dump --format=custom 快照（能恢复回去才允许往下走）
 #   - 恢复前显式二次确认（需输入 RESTORE 四个字）
 #
 # 用法：
@@ -185,7 +185,7 @@ if (( FORCE == 0 )); then
   #    整条恢复链从未工作过；且 pg_dumpall 的 \connect 会指向生产库。已废弃。
   log_info "导入数据（这一步可能需要数十秒到数分钟，取决于备份大小）"
   if ! corpse_compose exec -T db pg_restore \
-        --no-owner --no-privileges \
+        --format=custom --no-owner --no-privileges \
         -U "${POSTGRES_USER:-postgres}" -d "${CHECK_DB}" \
         < "${BACKUP_FILE}" >/dev/null 2>"${TMPDIR:-/tmp}/corps_restore_err.log"; then
     log_warn "pg_restore 报告部分错误（属常见，见下表行数判定）："
@@ -291,22 +291,29 @@ _bdir="${BACKUP_DIR:-/opt/corps/backups}"
 if [[ ! -d "${_bdir}" ]]; then
   die 1 "备份目录 ${_bdir} 不存在——拒绝在无法备份的前提下恢复生产库"
 fi
-_safety="${_bdir}/corps_prerestore_$(date +%Y%m%d_%H%M%S).sql.gz"
+_safety="${_bdir}/corps_prerestore_$(date +%Y%m%d_%H%M%S).dump"
 log_info "当前生产库将备份到：${_safety}"
 # stderr 落临时文件而非 /dev/null：与 deploy.sh 同一处理。备份失败时
 # "恢复前备份失败"本身不提供任何可行动信息（权限？连接？卷满？），
 # 而此刻正是最不能靠猜的时刻——用户已经被迫中断恢复流程了。
 _err_log="$(mktemp 2>/dev/null || echo "${_safety}.err")"
-if ! corpse_compose exec -T db sh -c 'pg_dumpall -U "${POSTGRES_USER:-postgres}"' 2>"${_err_log}" \
-     | gzip > "${_safety}"; then
+if ! corpse_compose exec -T db pg_dump \
+       -U "${POSTGRES_USER:-postgres}" -d "${PROD_DB}" \
+       --format=custom --no-owner --no-privileges \
+       > "${_safety}" 2>"${_err_log}"; then
   rm -f "${_safety}" 2>/dev/null || true
-  log_error "pg_dumpall 失败，stderr 末尾 5 行："
+  log_error "pg_dump 失败，stderr 末尾 5 行："
   tail -n 5 "${_err_log}" 2>/dev/null | while IFS= read -r _l; do log_error "  ${_l}"; done
   rm -f "${_err_log}" 2>/dev/null || true
   die 1 "恢复前备份失败——拒绝在无还原点的情况下覆盖生产库"
 fi
 rm -f "${_err_log}" 2>/dev/null || true
-log_ok "恢复前备份完成（${_safety}）"
+# 快照必须能被同一恢复链读取；不可读就等于没有还原点。
+if ! corpse_compose exec -T db pg_restore --list < "${_safety}" >/dev/null 2>&1; then
+  rm -f "${_safety}" 2>/dev/null || true
+  die 1 "恢复前快照未通过 pg_restore --list 校验——拒绝在无可用还原点的情况下覆盖生产库"
+fi
+log_ok "恢复前备份完成（${_safety}，custom 格式，已验归档目录）"
 
 # 停 app：恢复期间应用仍连库会读到半恢复状态的数据
 log_step "停止 app（cron 与 livekit 同步停，避免恢复期间发起请求）"
@@ -326,19 +333,23 @@ fi
 corpse_compose exec -T db psql -U "${POSTGRES_USER:-postgres}" -d postgres -tAc \
   "CREATE DATABASE ${PROD_DB};" >/dev/null
 
-if ! gunzip -c "${BACKUP_FILE}" | corpse_compose exec -T db psql \
-      -U "${POSTGRES_USER:-postgres}" -d "${PROD_DB}" --force --no-password -q >/dev/null 2>&1; then
+if ! corpse_compose exec -T db pg_restore \
+      --format=custom --no-owner --no-privileges --clean --if-exists \
+      -U "${POSTGRES_USER:-postgres}" -d "${PROD_DB}" \
+      < "${BACKUP_FILE}" >/dev/null 2>&1; then
   log_error "恢复过程中报错"
   die 1 "恢复未完成——生产库 ${PROD_DB} 处于部分恢复状态
-       ⛔ 立即用恢复前备份回退：
-         gunzip -c ${_safety} | docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d ${PROD_DB} --force
-       或先看 psql 错误输出确认恢复到哪一步，再决定是继续还是回退"
+       ⛔ 立即用恢复前备份回退（同样走 custom 恢复链）：
+         docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d postgres -tAc \"DROP DATABASE IF EXISTS ${PROD_DB};\"
+         docker compose ... exec -T db psql -U ${POSTGRES_USER:-postgres} -d postgres -tAc \"CREATE DATABASE ${PROD_DB};\"
+         docker compose ... exec -T db pg_restore --format=custom --no-owner --no-privileges --clean --if-exists -U ${POSTGRES_USER:-postgres} -d ${PROD_DB} < ${_safety}
+       或先看 pg_restore 错误输出确认恢复到哪一步，再决定是继续还是回退"
 fi
 log_ok "数据恢复完成"
 
 log_step "恢复 RLS 角色与策略"
-# pg_dumpall 含角色定义，但 FORCE ROW LEVEL SECURITY 与策略在 db/rls-activate.sql
-# 里。恢复后必须重跑，否则应用以 corps_app 连接时不受行级安全约束——
+# custom 快照只含目标库对象，不含角色定义；FORCE ROW LEVEL SECURITY 与策略在
+# db/rls-activate.sql 里。恢复后必须重跑，否则应用以 corps_app 连接时不受行级安全约束——
 # 这是多租户隔离的根基，漏掉等于全库数据对所有租户可见。
 log_info "RLS 激活将由 app 容器启动时的 entrypoint 执行（RLS_ACTIVATE=true）；"
 log_info "若 app 镜像内无 psql，需手动执行（见下方提示）"

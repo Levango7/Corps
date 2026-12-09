@@ -32,6 +32,10 @@ CORPS_VERSION_FILE="${CORPS_DEPLOY_DIR}/VERSION"
 # images: ghcr.io/${{ github.repository }}，即 ghcr.io/<owner>/<repo>）
 CORPS_IMAGE_REPO="${CORPS_IMAGE_REPO:-ghcr.io/levango7/corps}"
 
+# 镜像来源：ghcr（默认，保持现有 pull 语义）/ local（使用本地已加载镜像）。
+# 只接受这两个值；非法值在 validate_image_source 调用处直接 die。
+IMAGE_SOURCE="${IMAGE_SOURCE:-ghcr}"
+
 # 健康检查默认等待上限（秒）。AC-04 规定 120s。
 CORPS_HEALTH_TIMEOUT="${CORPS_HEALTH_TIMEOUT:-120}"
 
@@ -140,6 +144,44 @@ corpse_compose() {
 # 渲染后的完整配置（合并结果），用于 preflight 断言
 corpse_compose_config() {
   corpse_compose config "$@"
+}
+
+# 镜像来源策略：只接受 ghcr|local。部署/回滚在加载环境后调用，避免
+# .env.prod 里的拼写错误被静默当成 ghcr 分支（那会让断网部署假装成功）。
+validate_image_source() {
+  case "${IMAGE_SOURCE}" in
+    ghcr|local) return 0 ;;
+    *) die 2 "IMAGE_SOURCE 只接受 local|ghcr（当前：${IMAGE_SOURCE:-<空>}）" ;;
+  esac
+}
+
+# 按 IMAGE_SOURCE 准备 app 镜像。tag 必须由调用方显式传入（部署/回滚各自算出的目标）；
+# ghcr 分支不使用它，仍由 compose/env 决定 pull 的引用；local 分支用它做 inspect。
+#   ghcr  → 保持原 corpse_compose pull app 语义；
+#   local → 不拉公网，只校验本地已加载镜像。docker load 由操作者显式执行，
+#           脚本不自动装载（装载是可逆性敏感动作，见 README 离线交付章节）。
+pull_or_load_app() {
+  local tag="${1:-}"
+  local image_repo="${CORPS_IMAGE_REPO}"
+
+  case "${IMAGE_SOURCE}" in
+    ghcr)
+      corpse_compose pull app
+      ;;
+    local)
+      [[ -n "${tag}" ]] || die 2 "pull_or_load_app 缺少显式 tag 参数，无法校验本地镜像"
+      [[ "${tag}" != "latest" ]] || die 2 "IMAGE_SOURCE=local 拒绝 latest tag（可变引用，无法回滚钉版）"
+      # 只放行 SOP 钉版仓库；禁止 docker.io/evil/corps 这类假安全感场景。
+      [[ "${image_repo}" == "ghcr.io/levango7/corps" ]] || die 2 "IMAGE_SOURCE=local 仅允许 CORPS_IMAGE_REPO=ghcr.io/levango7/corps（当前：${image_repo}）"
+      if ! docker image inspect "${image_repo}:${tag}" >/dev/null 2>&1; then
+        die 1 "本地镜像 ${image_repo}:${tag} 不存在。请先执行：docker load -i \${OFFLINE_BUNDLE_DIR}/images/corps-app-cron-${tag}.tar（装载须由操作者显式完成）"
+      fi
+      log_ok "本地镜像已就绪：${image_repo}:${tag}（未访问 GHCR）"
+      ;;
+    *)
+      die 2 "IMAGE_SOURCE 只接受 local|ghcr（当前：${IMAGE_SOURCE:-<空>}）"
+      ;;
+  esac
 }
 
 # 从渲染配置里读取断言所需字段（读 stdin 的 compose JSON）。
