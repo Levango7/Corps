@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
+### Fixed
+
+- **干净机首装被 `deploy/VERSION` 的占位值挡死**：仓库里 `deploy/VERSION` 入库时带着占位值
+  `0.0.0-unset`，`read_current_version()` 把它当成真实部署版本，于是 `deploy.sh` 判定
+  「这不是首装」，又在没有 schema 可备份时 `die 1` 拒绝上线——README §0 的干净机流程
+  100% 走不通（2026-12-10 实测复现）。现在 `deploy/VERSION` 入库为空；
+  `read_current_version()` 把空文件与占位值一并归一为 `none`（首装信号），`rollback.sh`
+  与 `preflight.sh` 的展示同步为 `none`；`deploy/VERSION.previous`（deploy.sh 每次上线前
+  写下的回滚依据）加入 `.gitignore`，不再污染工作树。
+
 ### Security
 
 - **AI 写路径收口（2026-12-02）——把三条"文档里的承诺"变成代码里的约束**（详见

@@ -244,7 +244,13 @@ for k, v in out.items():
 # ── 版本文件 ─────────────────────────────────────────────────────────────────
 read_current_version() {
   [[ -f "${CORPS_VERSION_FILE}" ]] || { printf 'none'; return 0; }
-  tr -d '[:space:]' < "${CORPS_VERSION_FILE}"
+  local version
+  version="$(tr -d '[:space:]' < "${CORPS_VERSION_FILE}")"
+  # 空文件与历史占位值 0.0.0-unset 同等视为「未部署」。
+  # 这两者都不代表真实部署过的版本；若误判成「已部署」，干净机首装会走进升级分支，
+  # 在没有 schema 可备份时被 deploy.sh 拒绝上线（无还原点）。
+  [[ -z "${version}" || "${version}" == "0.0.0-unset" ]] && { printf 'none'; return 0; }
+  printf '%s' "${version}"
 }
 
 write_current_version() {
