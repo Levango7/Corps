@@ -4,6 +4,7 @@ import { apiMsg } from "@/lib/api-messages";
 import { livekitApiHost } from "@/lib/livekit-utils";
 import { EgressClient } from "livekit-server-sdk";
 import { authFailure } from "@/lib/auth-response";
+import { requirePermission } from "@/lib/permissions";
 import { withRed } from "@/lib/red-metrics";
 
 /**
@@ -34,6 +35,9 @@ async function postMeetingsRecordingStopByMid(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "meetings", "update", req);
+  if (denied) return denied;
 
   // LiveKit 服务端配置检查
   const livekitUrl = process.env.LIVEKIT_URL;

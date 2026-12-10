@@ -4,6 +4,7 @@ import { z } from "zod";
 import { apiMsg } from "@/lib/api-messages";
 import type { Prisma } from "@prisma/client";
 import { authFailure } from "@/lib/auth-response";
+import { requirePermission } from "@/lib/permissions";
 import { withRed } from "@/lib/red-metrics";
 
 /**
@@ -95,6 +96,9 @@ async function patchMeetingMinutesByMid(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "meetings", "update", req);
+  if (denied) return denied;
 
   try {
     const body = await req.json();
@@ -193,6 +197,9 @@ async function deleteMeetingMinutesByMid(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "meetings", "delete", req);
+  if (denied) return denied;
 
   try {
     const existing = await runWithWorkspace(

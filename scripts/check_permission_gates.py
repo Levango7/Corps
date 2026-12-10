@@ -126,6 +126,26 @@ MODULE_BY_SEGMENT = {
     # /databases、/databases/{dbid}、/databases/{dbid}/fields|views → databases
     # /databases/{dbid}/records[...]                                       → databaseRecords
     "databases": "databases",
+    # 2026-12-10：矩阵里已有这些内容域，但路径段此前没映射，导致
+    # 只有 ad-hoc 角色判断的 handler 被挂到 T4（矩阵外）。补映射本身
+    # 只把 T4→T2，不产生 T1；对应 8 条 handler 同批接 requirePermission
+    #（保留原有属主/创建者限制），最终 T2 不增、T4 28→20。
+    # folders 不映射：folders/{fid}/permissions 的授权是 folder/space manage
+    # 资源级委派（可显式授予 viewer），套 workspace 矩阵会误伤，保留 T4 基线。
+    "calendar": "calendar",
+    "events": "calendar",
+    "dashboard": "dashboard",
+    "files": "files",
+    "forms": "forms",
+    "meetings": "meetings",
+    "meeting-minutes": "meetings",
+    "objectives": "objectives",
+    "key-results": "objectives",
+    "wiki": "wiki",
+    "workflows": "workflows",
+    "project-templates": "projectTemplates",
+    "recycle-bin": "recycleBin",
+    "action-items": "tasks",
     "presence": "presence",
 }
 
