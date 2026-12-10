@@ -1149,9 +1149,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.bundle_meta.outputs.version }}
+          REF: ${{ steps.bundle_meta.outputs.ref }}
         run: |
           set -euo pipefail
           [[ "${VERSION}" == v* ]] || { echo "Release asset requires a v* version (got ${VERSION}); refusing to create a synthetic tag" >&2; exit 1; }
+          # 钉版可追责：dispatch 手动发布时，v* 版本必须来自对应 tag，
+          # 禁止用 main 内容 --clobber 覆盖已有 tag 的 Release asset。
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${VERSION}" == v* ]]; then
+            [[ "${REF}" == "refs/tags/${VERSION}" ]] || {
+              echo "dispatch version ${VERSION} must be built from refs/tags/${VERSION} (got ${REF}); refusing to overwrite release asset with mismatched source" >&2
+              exit 1
+            }
+          fi
           asset="corps-offline-${VERSION}.tgz"
           [[ -f "${asset}" ]] || { echo "Offline bundle asset not found: ${asset}" >&2; exit 1; }
           if gh release view "${VERSION}" >/dev/null 2>&1; then
