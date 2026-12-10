@@ -8,8 +8,8 @@ on:
     tags: ["v*"]
   pull_request:
     branches: [main]
-  # 按需钉版产出离线包。publish_release 仅为未来 Release asset 预留；
-  # 本 PR 不实现上传，待 owner 在 softprops action / gh CLI 之间二选一。
+  # 按需钉版产出离线包。v* tag 自动发布 Release asset；
+  # dispatch 可用 publish_release=true 显式发布（仅 v* 版本有效）。
   workflow_dispatch:
     inputs:
       version:
@@ -24,7 +24,7 @@ on:
         required: false
         default: "false"
       publish_release:
-        description: "是否上传 GitHub Release asset（当前未实现）"
+        description: "是否上传 GitHub Release asset（仅 v* 版本有效；非 v* 将失败）"
         required: false
         default: "false"
 
@@ -1038,7 +1038,8 @@ jobs:
           echo "Pinned image digest: ${BUILD_DIGEST}"
 
   # 离线镜像包产出侧：从 docker-publish 的 digest 取源，生成带 SHA256SUMS
-  # 的单版本目录并上传 artifact。Release asset 与 sidecar 均不在本 PR 实现。
+  # 的单版本目录并上传 artifact；v* tag / 显式 dispatch 再发布 Release asset。
+  # sidecar 不在本 PR 实现。
   offline-bundle:
     name: Build offline image bundle
     needs: docker-publish
@@ -1048,7 +1049,7 @@ jobs:
        (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
       packages: read
     env:
       IMAGE_REPO: ghcr.io/levango7/corps
@@ -1133,10 +1134,6 @@ jobs:
           tar -czf "corps-offline-${VERSION}.tgz" "corps-offline-${VERSION}"
           echo "Packaged corps-offline-${VERSION}.tgz"
 
-      # TODO(owner decision): Release asset 上传尚未实现。SOP §4.5 要求二选一：
-      # softprops/action-gh-release@v2 或 `gh release upload`。前者引入第三方
-      # action，后者依赖 CLI 权限；待 owner 选定并确认 publish_release / v* tag
-      # 的授权语义后再补，本 PR 只上传 workflow artifact。
       - name: Upload offline bundle artifact
         uses: actions/upload-artifact@v4
         with:
@@ -1144,3 +1141,31 @@ jobs:
           path: corps-offline-${{ steps.bundle_meta.outputs.version }}.tgz
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish offline bundle to GitHub Release
+        if: >-
+          (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+          (github.event_name == 'workflow_dispatch' && inputs.publish_release == 'true')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.bundle_meta.outputs.version }}
+          REF: ${{ steps.bundle_meta.outputs.ref }}
+        run: |
+          set -euo pipefail
+          [[ "${VERSION}" == v* ]] || { echo "Release asset requires a v* version (got ${VERSION}); refusing to create a synthetic tag" >&2; exit 1; }
+          # 钉版可追责：dispatch 手动发布时，v* 版本必须来自对应 tag，
+          # 禁止用 main 内容 --clobber 覆盖已有 tag 的 Release asset。
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${VERSION}" == v* ]]; then
+            [[ "${REF}" == "refs/tags/${VERSION}" ]] || {
+              echo "dispatch version ${VERSION} must be built from refs/tags/${VERSION} (got ${REF}); refusing to overwrite release asset with mismatched source" >&2
+              exit 1
+            }
+          fi
+          asset="corps-offline-${VERSION}.tgz"
+          [[ -f "${asset}" ]] || { echo "Offline bundle asset not found: ${asset}" >&2; exit 1; }
+          if gh release view "${VERSION}" >/dev/null 2>&1; then
+            gh release upload "${VERSION}" "${asset}" --clobber
+          else
+            gh release create "${VERSION}" "${asset}" --title "${VERSION}" --generate-notes --verify-tag
+          fi
+          echo "Uploaded ${asset} to GitHub Release ${VERSION}"
