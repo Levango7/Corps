@@ -4,6 +4,20 @@
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-11
+
+### Fixed
+
+- **离线包制品版本号去掉 `v` 前缀，与 GHCR tag 对齐（G11）**：`docker-publish` 用
+  `type=semver` 自动剥 `v`，registry 上只有 `0.10.0`，而 `export-offline-image.sh` 把镜像
+  重打成 `${IMAGE_REPO}:${VERSION}`（当时 `VERSION` 带 `v`）——包内
+  `RepoTags=ghcr.io/levango7/corps:v0.10.0` 与 registry 对不上，`IMAGE_SOURCE=ghcr` 的部署
+  会 pull 一个 404 的引用；走 local 路径自洽，所以首版发布时没被发现。现在 `bundle_meta`
+  产出两个 output：`version`（`0.10.1`，用于目录名 / 包名 / `VERSION` / `manifest.version` /
+  镜像 tag）与 `tag`（`v0.10.1`，用于 Release 与 dispatch 源 ref 断言）。两个脚本的版本正则
+  改为只接受不带 `v` 的 semver，`build-offline-manifest.sh` 另加「`REF` 为 `refs/tags/*`
+  时必须等于 `refs/tags/v${VERSION}`」断言，防止手工调用拼出自相矛盾的包。
+
 ## [0.10.0] - 2026-12-10
 
 ### Fixed
