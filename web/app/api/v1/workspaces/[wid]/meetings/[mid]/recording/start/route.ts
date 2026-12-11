@@ -4,6 +4,7 @@ import { apiMsg } from "@/lib/api-messages";
 import { livekitApiHost } from "@/lib/livekit-utils";
 import { EgressClient, EncodedFileOutput, S3Upload, EncodedFileType } from "livekit-server-sdk";
 import { authFailure } from "@/lib/auth-response";
+import { requirePermission } from "@/lib/permissions";
 import { withRed } from "@/lib/red-metrics";
 
 /** 检查 S3 录制存储配置是否齐全。 */
@@ -53,6 +54,9 @@ async function postMeetingsRecordingStartByMid(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "meetings", "update", req);
+  if (denied) return denied;
 
   // S3 录制存储配置检查——未配置时返回 501
   const s3 = getS3Config();

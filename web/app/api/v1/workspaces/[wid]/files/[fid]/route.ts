@@ -5,6 +5,7 @@ import path from "path";
 import { apiMsg } from "@/lib/api-messages";
 import { handlePrismaError } from "@/lib/prisma-error";
 import { authFailure } from "@/lib/auth-response";
+import { requirePermission } from "@/lib/permissions";
 import { withRed } from "@/lib/red-metrics";
 
 /**
@@ -80,6 +81,9 @@ async function deleteFilesByFid(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "files", "delete", req);
+  if (denied) return denied;
 
   try {
     // 先查询文件 + 所有版本的 storageKey（用于物理删除文件）

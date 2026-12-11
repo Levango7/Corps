@@ -13,6 +13,7 @@ import { generateText } from "ai";
 import { callLLM } from "@/lib/ai/llm-call";
 import { isAiConfigured, aiNotConfiguredResponse } from "@/lib/ai/shared";
 import { authFailure } from "@/lib/auth-response";
+import { requirePermission } from "@/lib/permissions";
 import { withRed } from "@/lib/red-metrics";
 
 const schema = z.object({
@@ -94,6 +95,10 @@ async function postActionItemsGenerate(
       { status: 500 },
     );
   if (!ctx.ok) return authFailure(ctx, req);
+
+  const denied = await requirePermission(ctx, "tasks", "create", req);
+  if (denied) return denied;
+
   // 仅 member 及以上可生成行动项
   if (!["owner", "admin", "member"].includes(ctx.member.role)) {
     return NextResponse.json(
