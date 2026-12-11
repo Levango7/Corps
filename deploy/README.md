@@ -115,6 +115,22 @@ app/cron 必须同 tag；`SHA256SUMS`、`VERSION`、`manifest.json`、`IMAGE-DIG
 且 `VERSION == manifest.app.tag == CORPS_IMAGE_TAG`、`manifest.app.digest` 必须与
 `IMAGE-DIGESTS.txt` 一致。未通过校验前不得启动容器、不得写 `deploy/VERSION`。
 
+## 2.2 一台主机只允许一套 corps 栈
+
+同一台主机上**不要部署第二套 corps**。这不是容量建议，是当前实现的硬约束，三条原因都在代码里：
+
+- 容器名、网络名、卷名在 `docker-compose.yml` 里是写死的 `corps-*`（`corps-app` / `corps-db` / `corps-redis` / `corps-cron` / `corps-backup` / `corps-network` / `corps-postgres-data`），两套栈会撞名；更糟的是 `corps-postgres-data` 会被两套同时挂载——两个 postgres 进程操作同一个 PGDATA 有数据损坏风险。
+- `deploy.sh` 的首装判定按容器名**字面量**取数（`docker ps --format '{{.Names}}' | grep -qx 'corps-db'`）。已有 `corps-db` 时它会判定「非首装」，于是对**在跑的那套库**做上线前 `pg_dump`，再 `up -d --no-deps app` 重启**在跑的那套 app**。
+- `rollback.sh` 复用 `corpse_compose`（`deploy/scripts/lib/common.sh`），该函数只拼 `docker-compose.yml` + `deploy/docker-compose.prod.yml` + `--env-file`，**没有 override 机制**；它按写死的网络名与卷名渲染，存在第二套栈时会与在跑栈的同名资源冲突（实测报 `network has active endpoints`）。
+
+因此：
+
+- **演练或预演不要在同一台机器上叠加第二套栈**。用一次性虚拟机、另一台主机，或先把现有栈完整 `down`（保留卷）再装。
+- 若确实需要在同一主机并行验证（例如核对离线包内容），必须四重隔离：项目名（`COMPOSE_PROJECT_NAME`）、容器名、网络名、卷名全部改成专属值，且宿主不暴露端口、健康检查从容器网络内部发起。注意这类隔离只覆盖 `docker compose` 直连路径——`deploy.sh` 与 `rollback.sh` 没有 override 入口，不能用它们跑隔离栈。
+- 离线包的 `docker load` 可以在已有在跑栈的机器上安全执行（只写镜像层，不碰容器与卷）；有风险的是随后的 `up`。
+
+> 依据：2026-12-11 在 v0.10.1 离线包上做本机隔离演练时实测到上述三点（撞名、首装误判、回滚网络冲突）。
+
 ---
 
 ## 3. 配置 `.env.prod`
