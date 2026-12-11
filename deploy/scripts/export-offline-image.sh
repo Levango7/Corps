@@ -43,8 +43,11 @@ fi
 
 [[ -n "${VERSION}" ]] || die "VERSION must not be empty"
 [[ "${VERSION}" != "latest" ]] || die "VERSION must not be latest"
-[[ "${VERSION}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,64})$ ]] ||
-  die "VERSION must be v* semver or sha-<hash>: ${VERSION}"
+# 版本号不带 v 前缀：docker-publish 的 semver pattern 会剥 v，registry 上只有
+# 0.10.0（v0.10.0 是 404）。这里重打的 RepoTags 必须与 registry tag 逐字一致，
+# 否则 IMAGE_SOURCE=ghcr 的部署会 pull 一个不存在的引用。
+[[ "${VERSION}" =~ ^([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,64})$ ]] ||
+  die "VERSION must be semver without a v prefix, or sha-<hash>: ${VERSION}"
 [[ -n "${IMAGE_REPO}" ]] || die "IMAGE_REPO must not be empty"
 [[ -n "${OUT_DIR}" ]] || die "OUT_DIR must not be empty"
 
