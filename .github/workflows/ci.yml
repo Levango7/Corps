@@ -1039,6 +1039,7 @@ jobs:
 
   # 离线镜像包产出侧：从 docker-publish 的 digest 取源，生成带 SHA256SUMS
   # 的单版本目录并上传 artifact；v* tag / 显式 dispatch 再发布 Release asset。
+  # 制品版本号不带 v（0.10.0，与 GHCR tag 一致），Release 仍挂在 v0.10.0 tag 上。
   # sidecar 不在本 PR 实现。
   offline-bundle:
     name: Build offline image bundle
@@ -1078,26 +1079,35 @@ jobs:
             [[ "${ref}" == refs/* ]] || ref="refs/heads/${ref}"
           else
             ref="${GITHUB_REF}"
-            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
-              # v* tag 原样交付，不去掉 v 前缀；main push 只产内部 artifact，
-              # 用 sha-<hash> 标识，避免 latest 交付语义。
+            if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
               version="${GITHUB_REF_NAME}"
             else
+              # main push 只产内部 artifact，用 sha-<hash> 标识，避免 latest 交付语义。
               version="sha-${GITHUB_SHA:0:7}"
             fi
+          fi
+          # 制品版本号统一不带 v 前缀：docker-publish 用 semver pattern 自动剥 v，
+          # registry 上只有 0.10.0（v0.10.0 是 404）。包内 VERSION / manifest.version /
+          # RepoTags 若带 v，IMAGE_SOURCE=ghcr 就会 pull 一个不存在的 tag。
+          version="${version#v}"
+          # Release 与仓库 tag 仍用 v<version>；sha-<hash> 是内部 artifact，无对应 tag。
+          tag=""
+          if [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            tag="v${version}"
           fi
           [[ -n "${version}" && "${version}" != "latest" ]] || {
             echo "version must be non-empty and not latest" >&2
             exit 1
           }
-          [[ "${version}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,40})$ ]] || {
-            echo "unsupported version: ${version}" >&2
+          [[ "${version}" =~ ^([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,40})$ ]] || {
+            echo "unsupported version (v prefix must be stripped): ${version}" >&2
             exit 1
           }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
           echo "out_dir=${GITHUB_WORKSPACE}/corps-offline-${version}" >> "$GITHUB_OUTPUT"
-          echo "Offline bundle version: ${version} (${ref})"
+          echo "Offline bundle version: ${version}${tag:+ (release ${tag})} (${ref})"
 
       - name: Warn about sidecar scope
         if: ${{ inputs.include_sidecar == 'true' }}
@@ -1149,23 +1159,26 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.bundle_meta.outputs.version }}
+          TAG: ${{ steps.bundle_meta.outputs.tag }}
           REF: ${{ steps.bundle_meta.outputs.ref }}
         run: |
           set -euo pipefail
-          [[ "${VERSION}" == v* ]] || { echo "Release asset requires a v* version (got ${VERSION}); refusing to create a synthetic tag" >&2; exit 1; }
-          # 钉版可追责：dispatch 手动发布时，v* 版本必须来自对应 tag，
+          # 两个标识分工：asset 按不带 v 的制品版本命名（corps-offline-0.10.0.tgz），
+          # Release 挂在不带 v 的制品版本对应的 v<version> tag 上，不再混用同一个字符串。
+          [[ -n "${TAG}" ]] || { echo "Release asset requires a semver version (expected tag v<version>); refusing to publish ${VERSION}" >&2; exit 1; }
+          # 钉版可追责：dispatch 手动发布时，必须就是从该 tag 构建的，
           # 禁止用 main 内容 --clobber 覆盖已有 tag 的 Release asset。
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${VERSION}" == v* ]]; then
-            [[ "${REF}" == "refs/tags/${VERSION}" ]] || {
-              echo "dispatch version ${VERSION} must be built from refs/tags/${VERSION} (got ${REF}); refusing to overwrite release asset with mismatched source" >&2
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            [[ "${REF}" == "refs/tags/${TAG}" ]] || {
+              echo "dispatch version ${VERSION} must be built from refs/tags/${TAG} (got ${REF}); refusing to overwrite release asset with mismatched source" >&2
               exit 1
             }
           fi
           asset="corps-offline-${VERSION}.tgz"
           [[ -f "${asset}" ]] || { echo "Offline bundle asset not found: ${asset}" >&2; exit 1; }
-          if gh release view "${VERSION}" >/dev/null 2>&1; then
-            gh release upload "${VERSION}" "${asset}" --clobber
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${asset}" --clobber
           else
-            gh release create "${VERSION}" "${asset}" --title "${VERSION}" --generate-notes --verify-tag
+            gh release create "${TAG}" "${asset}" --title "${TAG}" --generate-notes --verify-tag
           fi
-          echo "Uploaded ${asset} to GitHub Release ${VERSION}"
+          echo "Uploaded ${asset} to GitHub Release ${TAG}"

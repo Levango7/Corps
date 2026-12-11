@@ -115,3 +115,7 @@ deploy/.env.prod*
 # Tauri 打包资源里的运行时上传目录（内容为本地测试上传残留，不应入库）
 desktop/src-tauri/resources/standalone/uploads/
 .vercel
+
+# deploy/VERSION.previous 是 deploy.sh 每次上线前写下的回滚依据（运行时状态，不入库）。
+# deploy/VERSION 本身仍入库且保持为空：它是「本机尚未部署」的标记，由 deploy.sh 部署时写入。
+deploy/VERSION.previous

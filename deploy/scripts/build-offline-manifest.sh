@@ -28,8 +28,17 @@ OUT_DIR="$5"
 
 [[ -n "${VERSION}" ]] || die "VERSION must not be empty"
 [[ "${VERSION}" != "latest" ]] || die "VERSION must not be latest"
-[[ "${VERSION}" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,64})$ ]] ||
-  die "VERSION must be v* semver or sha-<hash>: ${VERSION}"
+# 版本号不带 v 前缀（同 export-offline-image.sh：registry tag 就是 0.10.0）。
+[[ "${VERSION}" =~ ^([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?|sha-[0-9a-f]{7,64})$ ]] ||
+  die "VERSION must be semver without a v prefix, or sha-<hash>: ${VERSION}"
+
+# 制品版本与 tag 只有一种对应关系：0.10.0 <-> v0.10.0。
+# 手工调用本脚本时若传了不一致的组合，包内 manifest.version 与 manifest.ref
+# 会互相矛盾——验收时 sha256 全对，但它对不上任何真实 tag。
+if [[ "${REF}" == refs/tags/* ]]; then
+  [[ "${REF}" == "refs/tags/v${VERSION}" ]] ||
+    die "REF must be refs/tags/v${VERSION} when REF is a tag (got ${REF})"
+fi
 
 # Keep interpolated values safe inside the JSON heredoc.
 # REF 可能是带 tag 的完整引用（如 ghcr.io/levango7/corps:v0.9.1），冒号须放行；
