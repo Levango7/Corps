@@ -123,10 +123,7 @@ describe("PwaRegister", () => {
 
   it("监听 controllerchange，卸载时移除（旧 SW 接管后重载一次）", () => {
     const { unmount } = render(<PwaRegister />);
-    expect(mocks.swAddEventListener).toHaveBeenCalledWith(
-      "controllerchange",
-      expect.any(Function),
-    );
+    expect(mocks.swAddEventListener).toHaveBeenCalledWith("controllerchange", expect.any(Function));
     unmount();
     expect(mocks.swRemoveEventListener).toHaveBeenCalledWith(
       "controllerchange",
