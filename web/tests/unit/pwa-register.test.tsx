@@ -15,7 +15,11 @@ import { render, screen, fireEvent, cleanup, waitFor } from "@testing-library/re
  */
 
 const mocks = vi.hoisted(() => ({
-  register: vi.fn(() => Promise.resolve()),
+  register: vi.fn(),
+  registrationUpdate: vi.fn(),
+  waitingPost: vi.fn(),
+  swAddEventListener: vi.fn(),
+  swRemoveEventListener: vi.fn(),
   pushSupported: vi.fn(),
   cachesKeys: vi.fn(),
   cachesDelete: vi.fn(),
@@ -46,7 +50,12 @@ import { PwaRegister, clearAppCaches } from "@/components/pwa/PwaRegister";
 function installSw() {
   Object.defineProperty(navigator, "serviceWorker", {
     configurable: true,
-    value: { register: mocks.register },
+    value: {
+      register: mocks.register,
+      controller: null,
+      addEventListener: mocks.swAddEventListener,
+      removeEventListener: mocks.swRemoveEventListener,
+    },
   });
 }
 function uninstallSw() {
@@ -76,7 +85,14 @@ function uninstallCaches() {
 
 beforeEach(() => {
   mocks.register.mockReset();
-  mocks.register.mockResolvedValue(undefined);
+  mocks.registrationUpdate.mockReset();
+  mocks.waitingPost.mockReset();
+  mocks.swAddEventListener.mockReset();
+  mocks.swRemoveEventListener.mockReset();
+  mocks.register.mockResolvedValue({
+    update: mocks.registrationUpdate,
+    waiting: { postMessage: mocks.waitingPost },
+  });
   mocks.cachesKeys.mockReset();
   mocks.cachesDelete.mockReset();
   mocks.cachesDelete.mockResolvedValue(true);
@@ -98,9 +114,24 @@ describe("PwaRegister", () => {
     expect(mocks.register).not.toHaveBeenCalled();
   });
 
-  it("production → 注册 /sw.js", () => {
+  it("production → 注册 /sw.js 并强制检查更新", async () => {
     render(<PwaRegister />);
-    expect(mocks.register).toHaveBeenCalledWith("/sw.js");
+    expect(mocks.register).toHaveBeenCalledWith("/sw.js", { updateViaCache: "none" });
+    await waitFor(() => expect(mocks.registrationUpdate).toHaveBeenCalledTimes(1));
+    expect(mocks.waitingPost).toHaveBeenCalledWith({ type: "SKIP_WAITING" });
+  });
+
+  it("监听 controllerchange，卸载时移除（旧 SW 接管后重载一次）", () => {
+    const { unmount } = render(<PwaRegister />);
+    expect(mocks.swAddEventListener).toHaveBeenCalledWith(
+      "controllerchange",
+      expect.any(Function),
+    );
+    unmount();
+    expect(mocks.swRemoveEventListener).toHaveBeenCalledWith(
+      "controllerchange",
+      expect.any(Function),
+    );
   });
 
   it("无 serviceWorker 支持 → 不注册且不崩", () => {

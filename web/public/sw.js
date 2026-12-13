@@ -15,8 +15,10 @@
 
 // v2 → v3：v2 期间 /api/v1 的响应被写进了 Cache Storage，且 key 不含身份。
 // v3 → v4：v3 期间 /w/{wid}/… 的页面 shell 与 RSC payload 仍被 SWR 写入。
+// v4 → v5：旧客户端仍可能被 v3/v4 的页面缓存把 /assistant 回退到 /documents；
+// 抬版本 + 注册侧 updateViaCache:none/接管重载，确保旧桶被清、旧路由状态被丢弃。
 // activate 会删掉非当前版本的缓存，抬版本号就是让已被污染的旧缓存失效。
-const CACHE_VERSION = "corps-sw-v4";
+const CACHE_VERSION = "corps-sw-v5";
 const CORE_ASSETS = ["/", "/offline", "/manifest.json", "/favicon.svg"];
 // 关键路由：核心页面离线可访问（预缓存 + 运行时 SWR 持续更新）
 const CORE_ROUTES = ["/dashboard", "/board", "/my-tasks"];
@@ -76,6 +78,12 @@ self.addEventListener("activate", (event) => {
       )
       .then(() => self.clients.claim()),
   );
+});
+
+// 注册侧对仍处于 waiting 的旧客户端发 SKIP_WAITING（v5 起 install 已主动 skipWaiting，
+// 这条是兜底）。旧 SW 不响应也没关系，浏览器会在下次导航时重新检查 /sw.js。
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("fetch", (event) => {
