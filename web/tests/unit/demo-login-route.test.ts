@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
   signIn: vi.fn(),
@@ -45,6 +45,9 @@ const success = {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // CI 的 vitest 环境会带 NEXT_PUBLIC_APP_URL；这里清空以钉住 Host 兜底路径。
+  // 配置优先路径用单独用例覆盖。
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
   mocks.rateLimit.mockResolvedValue(null);
   mocks.getPathname.mockImplementation(({ href, locale }: { href: string; locale: string }) =>
     locale === "zh" ? href : `/${locale}${href}`,
@@ -52,6 +55,10 @@ beforeEach(() => {
   mocks.demoEnabled.mockReturnValue(true);
   mocks.demoCreds.mockReturnValue(stubCredentials);
   mocks.signIn.mockResolvedValue(success);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
 });
 
 describe("demo login route", () => {
