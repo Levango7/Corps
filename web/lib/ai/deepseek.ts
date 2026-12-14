@@ -54,21 +54,35 @@ export const openai = createOpenAI({
 // ---------------------------------------------------------------------------
 
 /**
- * DeepSeek 模型必须显式钉 Chat Completions 端点（deepseek.chat(...)）：
+ * 模型 ID 可配置（自建/聚合网关的模型命名与官方不同，例如 OpenRouter 的
+ * `nvidia/nemotron-3.5-lightning:free`）。默认值保持原有选型不变。
+ */
+const deepseekModelId = process.env.DEEPSEEK_CHAT_MODEL || "deepseek-chat";
+const deepseekReasonerModelId = process.env.DEEPSEEK_REASONER_MODEL || "deepseek-reasoner";
+const openaiModelId = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
+const openaiReasonerModelId = process.env.OPENAI_REASONER_MODEL || "o3-mini";
+
+/**
+ * 所有模型都必须显式钉 Chat Completions 端点（`.chat(...)`）：
  * @ai-sdk/openai v4 的默认构造走 OpenAI Responses API（/v1/responses），
  * 而 DeepSeek 只有 /v1/chat/completions——默认构造实测 404（AI_APICallError: not found），
- * 主 provider 从未真正通过，全部流量被 fallback 吃掉。OpenAI 官方支持 /responses，保持默认。
+ * 主 provider 从未真正通过，全部流量被 fallback 吃掉。
+ *
+ * OpenAI fallback 此前保留默认构造（官方支持 /responses），但 OPENAI_BASE_URL
+ * 指向自建/聚合网关时，网关通常只有 /v1/chat/completions ⇒ fallback 在所有
+ * 自托管场景同样 404。官方模型也支持 chat completions，因此统一走 `.chat(...)`，
+ * 让「改 BASE_URL 即可换网关」这条已文档化的配置真正成立。
  */
-const deepseekDefaultModel = deepseek.chat("deepseek-chat");
+const deepseekDefaultModel = deepseek.chat(deepseekModelId);
 
 /** DeepSeek 推理模型（复杂问答/决策提取等需要深度推理的场景） */
-const deepseekReasonerModel = deepseek.chat("deepseek-reasoner");
+const deepseekReasonerModel = deepseek.chat(deepseekReasonerModelId);
 
 /** OpenAI fallback 通用模型（与 deepseek-chat 对应） */
-const fallbackDefaultModel = openai("gpt-4o-mini");
+const fallbackDefaultModel = openai.chat(openaiModelId);
 
 /** OpenAI fallback 推理模型（与 deepseek-reasoner 对应） */
-const fallbackReasonerModel = openai("o3-mini");
+const fallbackReasonerModel = openai.chat(openaiReasonerModelId);
 
 // ---------------------------------------------------------------------------
 // 提供商可用性检查

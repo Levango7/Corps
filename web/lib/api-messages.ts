@@ -315,6 +315,11 @@ export const API_MESSAGES = {
     zh: "AI 本次输出的内容无法解析，请重试一次；若持续出现请联系管理员",
     en: "The AI response could not be parsed this time. Please try again; contact an admin if it keeps happening.",
   },
+  /* ── AI 上游服务失败（2026-12-14：与「输出无法解析」分开，余额不足/限流不是格式问题）── */
+  aiProviderError: {
+    zh: "AI 服务暂时不可用（上游模型返回错误，例如额度不足、限流或网络异常）。请稍后重试；若持续出现请联系管理员检查 AI 服务配置",
+    en: "The AI service is temporarily unavailable (the model provider returned an error, e.g. insufficient balance, rate limiting, or a network failure). Retry later; if it keeps happening, ask an admin to check the AI service configuration.",
+  },
   delegationConflict: {
     zh: "该委托编号已被其他执行占用，请重新发起委托",
     en: "This delegation ID is already used by another execution. Start a new delegation.",

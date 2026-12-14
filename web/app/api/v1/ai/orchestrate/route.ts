@@ -33,6 +33,7 @@ import {
   suggestOrchestrationWithUsage,
   executeOrchestration,
   validateActionFields,
+  type OrchestrationFailure,
   type OrchestrationPlan,
 } from "@/lib/ai/orchestrator";
 import type { AiAction, AiActionResult } from "@/lib/ai/executor";
@@ -139,6 +140,7 @@ async function postAiOrchestrate(req: NextRequest) {
   try {
     // withUsageTracking 包装 suggestOrchestrationWithUsage：usage 由内部透出
     // （2026-11-07 计量修复：此前 usage 被丢弃，token 数恒为 0——审计 agent.md ④-P1-3）
+    let failure: OrchestrationFailure | undefined;
     const tracked = await withUsageTracking(
       {
         workspaceId: body.wid,
@@ -152,11 +154,25 @@ async function postAiOrchestrate(req: NextRequest) {
           ctx.payload.sub,
           body.userRequest,
         );
+        failure = res.failure;
         return { result: res.plan, usage: res.usage };
       },
     );
 
     if (!tracked) {
+      // 与决策执行同口径：上游模型失败和输出格式失败是两种语义，不可混报。
+      if (failure?.kind === "provider") {
+        return NextResponse.json(
+          { code: 503, message: apiMsg(req, "aiProviderError"), data: { reason: "provider" } },
+          { status: 503 },
+        );
+      }
+      if (failure?.kind === "format") {
+        return NextResponse.json(
+          { code: 502, message: apiMsg(req, "aiOutputFormatError"), data: null },
+          { status: 502 },
+        );
+      }
       return NextResponse.json(
         { code: 500, message: apiMsg(req, "internalError"), data: null },
         { status: 500 },

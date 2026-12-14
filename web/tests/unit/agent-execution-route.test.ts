@@ -251,15 +251,47 @@ describe("decision execution API", () => {
     expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
   });
 
-  it("模型无有效计划时释放占位并返回 502", async () => {
+  it("模型输出不可解析时落 dead_letter 审计并返回 502", async () => {
     mocks.withUsageTracking.mockResolvedValue({
       plan: null,
       usage: { inputTokens: 10, outputTokens: 5 },
+      failure: { kind: "format", message: "model output is not valid JSON" },
     });
 
     const response = await POST(request(body));
     expect(response.status).toBe(502);
-    expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "dead_letter",
+          lastError: "model output is not valid JSON",
+        }),
+      }),
+    );
+  });
+
+  it("模型服务失败（如余额不足）返回 503 且不伪装成解析失败，失败原因落审计", async () => {
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: null,
+      failure: { kind: "provider", message: "Insufficient Balance (request_id: abc)" },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(503);
+    const payload = await response.json();
+    // api-messages 在测试里被 mock 成返回 key 本身
+    expect(payload.message).toBe("aiProviderError");
+    expect(payload.data).toEqual({ reason: "provider" });
+    expect(mocks.deleteExecution).not.toHaveBeenCalled();
+    expect(mocks.updateExecution).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          status: "dead_letter",
+          lastError: expect.stringContaining("Insufficient Balance"),
+        }),
+      }),
+    );
   });
 
   it("模型用量超出上限时释放占位并返回 429", async () => {

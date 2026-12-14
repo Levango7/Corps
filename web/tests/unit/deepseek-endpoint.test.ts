@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * OpenAI fallback 吃掉。DeepSeek 侧模型必须显式 `.chat(...)` 钉 Chat Completions。
  *
  * 本测试用 mock provider 捕获两种构造路径：默认调用（=Responses）与 .chat 调用，
- * 断言 deepseek.ts 里 DeepSeek 模型只走 .chat。
+ * 断言四个模型（含 OpenAI fallback）都只走 .chat，并覆盖模型 ID 的 env 覆盖。
  */
 
 const capture = vi.hoisted(() => ({
@@ -40,28 +40,40 @@ vi.mock("@/lib/logger", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: 
 beforeEach(() => {
   capture.defaultCalls.length = 0;
   capture.chatCalls.length = 0;
+  vi.unstubAllEnvs();
   vi.resetModules();
 });
 
 describe("deepseek 模型构造形态", () => {
-  it("DeepSeek 两侧模型都显式走 .chat（Chat Completions），不落默认 Responses 构造", async () => {
+  it("四个模型全部显式走 .chat（Chat Completions）", async () => {
     await import("@/lib/ai/deepseek");
 
-    expect(capture.chatCalls.sort()).toEqual(["deepseek-chat", "deepseek-reasoner"]);
-    // 默认构造（=Responses API）只允许 OpenAI fallback 模型（官方支持 /responses）
-    const deepseekDefaults = capture.defaultCalls.filter((id) => id.startsWith("deepseek-"));
+    expect(capture.chatCalls.sort()).toEqual([
+      "deepseek-chat",
+      "deepseek-reasoner",
+      "gpt-4o-mini",
+      "o3-mini",
+    ]);
+    // 默认构造（=Responses API）不得出现在任何模型上
     expect(
-      deepseekDefaults,
-      "deepseek(id) 默认构造会打 /v1/responses，DeepSeek 无此端点（404）",
+      capture.defaultCalls,
+      "默认构造会打 /v1/responses，DeepSeek 与多数自建/聚合网关无此端点（404）",
     ).toEqual([]);
   });
 
-  it("OpenAI fallback 走默认构造（官方支持 /responses）", async () => {
+  it("模型 ID 可用 env 覆盖（自建/聚合网关命名不同）", async () => {
+    vi.stubEnv("DEEPSEEK_CHAT_MODEL", "vendor/deepseek-chat");
+    vi.stubEnv("DEEPSEEK_REASONER_MODEL", "vendor/deepseek-reasoner");
+    vi.stubEnv("OPENAI_CHAT_MODEL", "vendor/gpt-mini");
+    vi.stubEnv("OPENAI_REASONER_MODEL", "vendor/reasoner-mini");
     await import("@/lib/ai/deepseek");
 
-    // gpt-4o-mini / o3-mini 不在 .chat 捕获列表里
-    expect(capture.chatCalls).not.toContain("gpt-4o-mini");
-    expect(capture.chatCalls).not.toContain("o3-mini");
+    expect(capture.chatCalls.sort()).toEqual([
+      "vendor/deepseek-chat",
+      "vendor/deepseek-reasoner",
+      "vendor/gpt-mini",
+      "vendor/reasoner-mini",
+    ]);
   });
 
   it("空字符串 key 视为未配置（!!'' 为 false，按钮置灰语义）", async () => {
