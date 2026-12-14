@@ -106,7 +106,10 @@ export async function LandingPage({ locale }: { locale: string }) {
           </div>
 
           {/* 右侧：决策执行结果示意卡（静态，不可交互） */}
-          <div className="relative mx-auto w-full min-w-0 max-w-md lg:max-w-none" aria-hidden="true">
+          <div
+            className="relative mx-auto w-full min-w-0 max-w-md lg:max-w-none"
+            aria-hidden="true"
+          >
             <div className="rounded-[var(--radius-xl)] border border-[var(--border)] bg-[var(--surface)] p-[var(--space-5)] shadow-[var(--shadow-lg)]">
               <div className="flex items-center justify-between">
                 <span className="text-[length:var(--text-xs)] font-[weight:var(--weight-semibold)] uppercase tracking-wide text-[var(--meta)]">

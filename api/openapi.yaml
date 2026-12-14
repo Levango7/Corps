@@ -134,6 +134,45 @@ paths:
         '400':
           $ref: '#/components/responses/BadRequest'
 
+  /api/v1/auth/demo:
+    post:
+      tags: [auth]
+      summary: Enter the shared demo workspace (one click)
+      description: >
+        Public landing-page entry. Reads demo credentials from server-side configuration
+        (DEMO_EMAIL / DEMO_PASSWORD), establishes the same sessions as /api/v1/auth/login
+        (Better Auth session cookie + workspace-scoped access JWT), then redirects to the
+        demo workspace. The credentials never appear in the request body or the response
+        payload. Disabled by default: requires DEMO_LOGIN_ENABLED=true and configured
+        credentials; rate limited per client IP.
+      security: []
+      operationId: demoLogin
+      requestBody:
+        required: false
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                locale:
+                  type: string
+                  enum: [zh, en]
+                  description: Locale prefix for the redirect target.
+      responses:
+        '303':
+          description: >
+            Redirect to the demo workspace when the session was created, or back to the
+            login page (with demo=off / demo=error) when demo login is disabled or fails.
+          headers:
+            Location:
+              schema:
+                type: string
+            Set-Cookie:
+              schema:
+                type: string
+        '429':
+          $ref: '#/components/responses/RateLimited'
+
   /api/v1/auth/refresh:
     post:
       tags: [auth]
