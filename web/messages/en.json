@@ -132,6 +132,7 @@
     },
     "menu": {
       "overview": "Overview",
+      "assistant": "AI Execution",
       "board": "Board",
       "myTasks": "My tasks",
       "decisions": "Decisions",

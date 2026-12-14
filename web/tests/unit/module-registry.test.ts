@@ -42,10 +42,10 @@ function navMessages(locale: "zh" | "en"): Record<string, string> {
 }
 
 describe("模块注册表：结构与秩序", () => {
-  it("35 个静态模块，id 与 path 均唯一", () => {
-    expect(WORKSPACE_MODULES).toHaveLength(35);
-    expect(new Set(WORKSPACE_MODULES.map((m) => m.id)).size).toBe(35);
-    expect(new Set(WORKSPACE_MODULES.map((m) => m.path)).size).toBe(35);
+  it("36 个静态模块，id 与 path 均唯一", () => {
+    expect(WORKSPACE_MODULES).toHaveLength(36);
+    expect(new Set(WORKSPACE_MODULES.map((m) => m.id)).size).toBe(36);
+    expect(new Set(WORKSPACE_MODULES.map((m) => m.path)).size).toBe(36);
   });
 
   it("组内顺序与改造前侧栏逐项一致（本阶段像素不变的契约）", () => {
@@ -59,6 +59,7 @@ describe("模块注册表：结构与秩序", () => {
     ]);
     expect(modulesInGroup("core").map((m) => m.id)).toEqual([
       "overview",
+      "assistant",
       "board",
       "my-tasks",
       "im",
@@ -118,29 +119,29 @@ describe("模块注册表：结构与秩序", () => {
     }
   });
 
-  it("viewer 隐藏成员/计费/分析三项，其余 32 项可见", () => {
+  it("viewer 隐藏成员/计费/分析三项，其余 33 项可见", () => {
     const hidden = WORKSPACE_MODULES.filter((m) => m.viewerHidden).map((m) => m.id);
     expect(hidden.sort()).toEqual(["analytics", "billing", "members"]);
-    expect(modulesForRole("viewer")).toHaveLength(32);
-    expect(modulesForRole("member")).toHaveLength(35);
+    expect(modulesForRole("viewer")).toHaveLength(33);
+    expect(modulesForRole("member")).toHaveLength(36);
   });
 
   /**
-   * P1-B 默认可见性：首屏 = 核心 6 + 管理 4，其余 24 项进「更多」。
-   * 这里钉三件事：数量、**不丢不重**（两边并集恰好 35）、以及「可选 ≠ 删除」——
-   * 24 项仍全部在更多里、仍各自有页（上面那条 page.tsx 断言对全表生效）。
+   * P1-B 默认可见性：首屏 = 核心 5 + 文档 + 管理 4，其余 26 项进「更多」。
+   * 这里钉三件事：数量、**不丢不重**（两边并集恰好 36）、以及「可选 ≠ 删除」——
+   * 26 项仍全部在更多里、仍各自有页（上面那条 page.tsx 断言对全表生效）。
    */
-  it("首屏 10 项 / 「更多」25 项，两边并集恰好 35、互不重叠", () => {
+  it("首屏 10 项 / 「更多」26 项，两边并集恰好 36、互不重叠", () => {
     const primary = primaryModulesForRole("member");
     const optional = optionalModulesForRole("member");
     expect(primary).toHaveLength(10);
-    expect(optional).toHaveLength(25);
+    expect(optional).toHaveLength(26);
     // 顺序不重要（注册表顺序 ≠ 清单书写顺序），集合必须等于声明的首屏清单
     expect(primary.map((m) => m.id).sort()).toEqual([...DEFAULT_VISIBLE_MODULE_IDS].sort());
 
     const ids = [...primary, ...optional].map((m) => m.id);
-    expect(ids).toHaveLength(35);
-    expect(new Set(ids).size, "有模块同时出现在首屏与「更多」，或两处都缺席").toBe(35);
+    expect(ids).toHaveLength(36);
+    expect(new Set(ids).size, "有模块同时出现在首屏与「更多」，或两处都缺席").toBe(36);
 
     // 管理组固定压在首屏末尾（documents 属于知识组但默认可见，不能按 group 推导）
     expect(primary.slice(-4).map((m) => m.id)).toEqual([
@@ -156,7 +157,7 @@ describe("模块注册表：结构与秩序", () => {
   it("viewer 的首屏少 3 项（成员/计费/分析），「更多」不变", () => {
     expect(primaryModulesForRole("viewer")).toHaveLength(7);
     expect(primaryModulesForRole("viewer").map((m) => m.id)).not.toContain("members");
-    expect(optionalModulesForRole("viewer")).toHaveLength(25);
+    expect(optionalModulesForRole("viewer")).toHaveLength(26);
   });
 
   /**
@@ -180,7 +181,7 @@ describe("模块注册表：结构与秩序", () => {
     }
     expect(sidebarSectionsForRole("member").primary).toHaveLength(6);
     expect(sidebarSectionsForRole("member").admin).toHaveLength(4);
-    expect(sidebarSectionsForRole("member").more).toHaveLength(25);
+    expect(sidebarSectionsForRole("member").more).toHaveLength(26);
   });
 
   it("moduleHref 拼出工作区路径（根模块不带多余斜杠）", () => {
@@ -254,14 +255,14 @@ describe("侧栏分区：工作区启用的可选模块（P1-B2）", () => {
     const pinned = groups.flatMap((g) => g.modules.map((m) => m.id));
 
     expect(pinned.sort()).toEqual([...enabled].sort());
-    expect(more).toHaveLength(23);
+    expect(more).toHaveLength(24);
     expect(more.map((m) => m.id)).not.toContain("wiki");
 
     const all = [...primary, ...groups.flatMap((g) => g.modules), ...more, ...admin].map(
       (m) => m.id,
     );
-    expect(all).toHaveLength(35);
-    expect(new Set(all).size, "启用开关让某个模块重复出现或消失").toBe(35);
+    expect(all).toHaveLength(36);
+    expect(new Set(all).size, "启用开关让某个模块重复出现或消失").toBe(36);
   });
 
   it("归位到原分组：wiki 属知识组、okr 属规划组", () => {
@@ -277,11 +278,11 @@ describe("侧栏分区：工作区启用的可选模块（P1-B2）", () => {
   it("不传启用列表时与 P1-B1 完全一致（默认全部在「更多」）", () => {
     const { groups, more } = sidebarSectionsForRole("member");
     expect(groups).toEqual([]);
-    expect(more).toHaveLength(25);
+    expect(more).toHaveLength(26);
   });
 
   it("viewer 启用某项时也生效（角色过滤在前）", () => {
     const { more } = sidebarSectionsForRole("viewer", ["wiki"]);
-    expect(more).toHaveLength(24);
+    expect(more).toHaveLength(25);
   });
 });

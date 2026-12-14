@@ -64,6 +64,14 @@ export const WORKSPACE_MODULES: readonly WorkspaceModule[] = [
     group: "core",
     exact: true,
   },
+  // 产品楔子的执行入口：AI 决策执行中心。默认进首屏，IM 降到「更多」。
+  {
+    id: "assistant",
+    path: "/assistant",
+    labelKey: "menu.assistant",
+    icon: "aiTools",
+    group: "core",
+  },
   { id: "board", path: "/board", labelKey: "menu.board", icon: "board", group: "core" },
   { id: "my-tasks", path: "/my-tasks", labelKey: "menu.myTasks", icon: "myTasks", group: "core" },
   { id: "im", path: "/im", labelKey: "menu.messages", icon: "im", group: "core" },
@@ -285,12 +293,12 @@ export function modulesInGroup(group: ModuleGroupId): WorkspaceModule[] {
  * **可选 ≠ 删除**：不在清单里的模块只是默认收进「更多」，路由与 API 全部保留。
  */
 export const DEFAULT_VISIBLE_MODULE_IDS: readonly string[] = [
-  // 核心 6（产品楔子：讨论 → 决策 → 任务）
+  // 核心 5 + 文档 = 首屏 6（IM 已降到「更多」，把位置让给 assistant）
   "overview",
+  "assistant",
   "board",
   "my-tasks",
   "decisions",
-  "im",
   "documents",
   // 管理 4
   "members",

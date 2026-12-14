@@ -132,6 +132,7 @@
     },
     "menu": {
       "overview": "概览",
+      "assistant": "AI 执行",
       "board": "看板",
       "myTasks": "我的任务",
       "decisions": "决策记录",
