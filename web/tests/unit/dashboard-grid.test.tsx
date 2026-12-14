@@ -229,7 +229,7 @@ describe("RGL 参数", () => {
 });
 
 describe("脏标记与保存", () => {
-  it("初次加载后的 onLayoutChange 才计入脏；编辑退出时 PUT 一次（带配置/自由模式/密度）", async () => {
+  it("用户编辑（缩放释放）后的布局在退出编辑时 PUT 一次（带配置/自由模式/密度）", async () => {
     h.api.mockResolvedValue({ layout: [layoutItem("a")] });
     const onLayoutChange = vi.fn();
     const { rerender } = render(<DashboardGrid {...props({ editing: true, onLayoutChange })} />);
@@ -237,6 +237,8 @@ describe("脏标记与保存", () => {
 
     act(() => {
       (h.rglProps?.onLayoutChange as (l: unknown) => void)([layoutItem("a", 6, 4)]);
+      // RGL 的 onLayoutChange 也会在挂载/测量时触发；用户真实编辑信号是缩放/拖拽释放。
+      (h.rglProps?.onResizeStop as () => void)();
     });
     expect(onLayoutChange).toHaveBeenCalledWith([layoutItem("a", 6, 4)]);
 
@@ -251,6 +253,21 @@ describe("脏标记与保存", () => {
     expect(body.widgetConfigs).toEqual({});
     expect(body.freeMode).toBe(false);
     expect(body.density).toBe("comfortable");
+  });
+
+  it("只有 RGL 挂载自动规整（无用户操作）：退出编辑不发 PUT", async () => {
+    // 回归：历史半空布局（所有 widget x=0/w≤6）曾被挂载时的 onLayoutChange
+    // 当成用户编辑写回库；没有拖拽/缩放/增删/配置就不应持久化。
+    h.api.mockResolvedValue({ layout: [layoutItem("a")] });
+    const { rerender } = render(<DashboardGrid {...props({ editing: true })} />);
+    await flush();
+
+    act(() => {
+      (h.rglProps?.onLayoutChange as (l: unknown) => void)([layoutItem("a", 6, 4)]);
+    });
+    rerender(<DashboardGrid {...props({ editing: false })} />);
+    await flush();
+    expect(h.api.mock.calls.some((c) => c[1]?.method === "PUT")).toBe(false);
   });
 
   it("无脏数据：退出编辑不发 PUT", async () => {
@@ -270,6 +287,7 @@ describe("脏标记与保存", () => {
 
     act(() => {
       (h.rglProps?.onLayoutChange as (l: unknown) => void)([layoutItem("a", 3, 3)]);
+      (h.rglProps?.onResizeStop as () => void)();
     });
     rerender(<DashboardGrid {...props({ editing: false })} />);
     await flush();
@@ -302,6 +320,33 @@ describe("命令式 API", () => {
 
     act(() => ref.current?.addWidget("no-such-widget"));
     expect(ref.current?.getLayoutIds()).toEqual(["a", "burndown"]);
+  });
+
+  it("resetLayout：恢复角色默认布局，退出编辑时保存", async () => {
+    h.api.mockResolvedValue({ layout: [layoutItem("a")] });
+    const ref = createRef<DashboardGridHandle>();
+    const { rerender } = render(<DashboardGrid ref={ref} {...props({ editing: true })} />);
+    await flush();
+
+    act(() => ref.current?.resetLayout());
+    expect(ref.current?.getLayoutIds()).toEqual([
+      "task-stats",
+      "my-tasks",
+      "due-this-week",
+      "priority-dist",
+    ]);
+
+    rerender(<DashboardGrid ref={ref} {...props({ editing: false })} />);
+    await flush();
+    const put = h.api.mock.calls.find((c) => c[1]?.method === "PUT");
+    expect(put).toBeTruthy();
+    const body = JSON.parse(String(put?.[1]?.body));
+    expect(body.layout.map((item: { i: string }) => item.i)).toEqual([
+      "task-stats",
+      "my-tasks",
+      "due-this-week",
+      "priority-dist",
+    ]);
   });
 
   it("删除卡片：从布局移除", async () => {

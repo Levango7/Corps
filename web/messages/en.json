@@ -2071,6 +2071,8 @@
     "subtitle": "Drag to arrange your workspace widgets",
     "exportLayout": "Export Layout",
     "importLayout": "Import Layout",
+    "resetLayout": "Reset layout",
+    "resetLayoutConfirm": "Restore the role default layout? It is saved when you exit edit mode.",
     "importLayoutDesc": "Import a layout template from JSON",
     "exportSuccess": "Layout exported successfully",
     "importSuccess": "Layout imported successfully",

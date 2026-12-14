@@ -100,6 +100,8 @@ export interface DashboardGridHandle {
   exportLayout: () => Promise<LayoutTemplate>;
   /** 导入布局模板（POST /layout/import），成功后重新加载布局 */
   importLayout: (data: { layout: RGLItem[]; widgetConfigs?: WidgetConfigs }) => Promise<boolean>;
+  /** 恢复角色默认布局（修复历史半空/重叠布局；退出编辑时持久化） */
+  resetLayout: () => void;
 }
 
 export interface DashboardGridProps {
@@ -182,6 +184,14 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
   const dirtyRef = useRef(false);
   /** 防止 onLayoutChange 在初次加载时触发保存 */
   const initializedRef = useRef(false);
+  /**
+   * 用户是否真的编辑过布局（拖拽/缩放/增删/尺寸循环/配置）。
+   *
+   * 只有真实交互才允许在退出编辑时写库：RGL 在挂载/测量/自动紧凑时也会触发
+   * onLayoutChange，此前它会把「自动规整后的坐标」当成用户编辑保存——历史脏布局
+   * （全部 x=0、只占左半 12 列）就是这样被反复写回的（2026-12-14 用户反馈）。
+   */
+  const interactedRef = useRef(false);
 
   // ─── 加载布局 ───
   const loadLayout = useCallback(async () => {
@@ -228,6 +238,7 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
           }),
         });
         dirtyRef.current = false;
+        interactedRef.current = false;
       } catch {
         setError(t("saveLayoutFailed"));
       } finally {
@@ -237,9 +248,16 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
     [wid, t, freeMode, density],
   );
 
-  // 编辑模式退出时若有脏数据则保存
+  // 编辑模式退出时：仅当用户真实编辑过才保存。
+  // 只看 dirtyRef 会把 RGL 挂载时的自动规整（onLayoutChange）也写回库。
   useEffect(() => {
-    if (!editing && dirtyRef.current && initializedRef.current && layout.length > 0) {
+    if (
+      !editing &&
+      interactedRef.current &&
+      dirtyRef.current &&
+      initializedRef.current &&
+      layout.length > 0
+    ) {
       saveLayout(layout, widgetConfigs);
     }
   }, [editing, layout, widgetConfigs, saveLayout]);
@@ -293,6 +311,7 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
   // 注：此处用 bp==="sm" 而非 isMobile，因 isMobile 在本回调之后定义（TDZ）。
   const handleDragStop = useCallback(
     (_current: unknown, _oldItem: unknown, newItem: { i: string } | null) => {
+      interactedRef.current = true;
       const id = newItem?.i;
       if (!id || bp === "sm" || freeMode || prefersReducedMotion) {
         setDraggingId(null);
@@ -318,6 +337,7 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
         prev.map((it) => (it.i === widgetId ? { ...it, w: next.w, h: next.h } : it)),
       );
       dirtyRef.current = true;
+      interactedRef.current = true;
       return next.label;
     },
     [layout],
@@ -325,6 +345,7 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
 
   // ─── 删除 Widget ───
   const handleRemove = useCallback((id: string) => {
+    interactedRef.current = true;
     setLayout((prev) => {
       const next = prev.filter((item) => item.i !== id);
       dirtyRef.current = true;
@@ -335,6 +356,7 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
   // ─── 添加 Widget（追加到布局末尾） ───
   const addWidget = useCallback((widgetId: string) => {
     if (!(widgetId in WIDGET_REGISTRY)) return;
+    interactedRef.current = true;
     setLayout((prev) => {
       // 已存在则不重复添加
       if (prev.some((item) => item.i === widgetId)) return prev;
@@ -359,7 +381,18 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
   const handleConfigChange = useCallback((widgetId: string, nextConfig: WidgetConfig) => {
     setWidgetConfigs((prev) => ({ ...prev, [widgetId]: nextConfig }));
     dirtyRef.current = true;
+    interactedRef.current = true;
   }, []);
+
+  // ─── 恢复角色默认布局 ───
+  // 历史脏布局（如 F7 4→12 列迁移后全部 x=0、只占左半）无法自动判别是否用户
+  // 有意堆叠，因此提供显式自愈入口；与编辑模式一样在退出时统一持久化。
+  const resetLayout = useCallback(() => {
+    setLayout(getDefaultLayout(role).map((item) => ({ ...item })));
+    setWidgetConfigs({});
+    dirtyRef.current = true;
+    interactedRef.current = true;
+  }, [role]);
 
   // ─── 导出布局 ───
   const exportLayout = useCallback(async (): Promise<LayoutTemplate> => {
@@ -403,8 +436,9 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
       getLayoutIds: () => layout.map((item) => item.i),
       exportLayout,
       importLayout,
+      resetLayout,
     }),
-    [addWidget, layout, exportLayout, importLayout],
+    [addWidget, layout, exportLayout, importLayout, resetLayout],
   );
 
   // ─── 移动端：禁用拖拽 + 1 列纵向堆叠 ───
@@ -466,6 +500,11 @@ const DashboardGrid = forwardRef<DashboardGridHandle, DashboardGridProps>(functi
         // F7: 拖拽视觉反馈
         onDragStart={handleDragStart}
         onDragStop={handleDragStop}
+        // 缩放也是用户编辑：不标记的话退出编辑不会保存新尺寸
+        onResizeStop={() => {
+          interactedRef.current = true;
+          dirtyRef.current = true;
+        }}
         useCSSTransforms
         draggableHandle=".drag-handle"
       >
