@@ -43,6 +43,9 @@ export async function clearAppCaches(): Promise<void> {
   );
 }
 
+/** 新 SW 接管后只重载一次，避免 controllerchange 反复触发。 */
+let swControllerReloaded = false;
+
 export function PwaRegister() {
   const t = useTranslations("pwa");
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
@@ -63,8 +66,25 @@ export function PwaRegister() {
     // 让"没有任何租户内容"成为进入登录/注册页时的不变量。
     if (window.location.pathname.includes("/auth/")) void clearAppCaches();
 
+    // 旧 SW 可能仍在控制页面，且其客户端路由缓存会把 /assistant 这类新路由
+    // 回退到曾经访问过的 /documents。register 默认走 HTTP 缓存，新 SW 可能
+    // 迟迟不生效；这里强制绕过 HTTP 缓存检查更新，并在新 SW 接管时重载一次，
+    // 丢弃旧页面/旧路由状态。首次安装（hadController=false）不重载。
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    const onControllerChange = () => {
+      if (!hadController || swControllerReloaded) return;
+      swControllerReloaded = true;
+      window.location.reload();
+    };
+    navigator.serviceWorker.addEventListener("controllerchange", onControllerChange);
+
     navigator.serviceWorker
-      .register("/sw.js")
+      .register("/sw.js", { updateViaCache: "none" })
+      .then((registration) => {
+        void registration.update();
+        // v5 起 SW 在 install 里 skipWaiting；这里兜底处理仍处于 waiting 的旧客户端。
+        registration.waiting?.postMessage({ type: "SKIP_WAITING" });
+      })
       .catch((err) => console.info("[pwa] service worker register failed:", err));
 
     const onBeforeInstall = (e: Event) => {
@@ -81,6 +101,7 @@ export function PwaRegister() {
     return () => {
       window.removeEventListener("beforeinstallprompt", onBeforeInstall);
       window.removeEventListener("appinstalled", onInstalled);
+      navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     };
   }, []);
 
