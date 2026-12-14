@@ -646,7 +646,7 @@
     "subtitle": "One delegation produces a decision document, follow-up tasks, and internal notifications — with approval, corrections, and rollback fully audited.",
     "ctaDemo": "Enter the demo workspace",
     "ctaLogin": "Sign in to your workspace",
-    "demoHint": "The demo workspace ships with a team, tasks, and documents, so you can walk the full decision loop.",
+    "demoHint": "The demo workspace ships with a team, tasks, and documents. All visitors share the same disposable data — never enter real or sensitive information.",
     "stepsTitle": "From one sentence to an executable decision",
     "step1Title": "Delegate",
     "step1Body": "State the goal in one sentence and attach documents or meeting notes as evidence.",

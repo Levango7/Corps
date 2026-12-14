@@ -201,11 +201,13 @@ services:
       DEEPSEEK_REASONER_MODEL: ${DEEPSEEK_REASONER_MODEL:-deepseek-reasoner}
       OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
       OPENAI_REASONER_MODEL: ${OPENAI_REASONER_MODEL:-o3-mini}
-      # 前门「一键进入演示」：默认关闭；开启需同时配置 DEMO_EMAIL / DEMO_PASSWORD。
-      # 凭据只在服务端读取，不下发前端。
+      # 前门「一键进入演示」：默认关闭。开启需同时配置 DEMO_EMAIL / DEMO_PASSWORD /
+      # DEMO_WORKSPACE_ID；凭据只在服务端读取，不下发前端。
       DEMO_LOGIN_ENABLED: ${DEMO_LOGIN_ENABLED:-false}
       DEMO_EMAIL: ${DEMO_EMAIL:-}
       DEMO_PASSWORD: ${DEMO_PASSWORD:-}
+      # 强制边界：演示账号只能属于这一个工作区（登录后强校验）
+      DEMO_WORKSPACE_ID: ${DEMO_WORKSPACE_ID:-}
       # Stripe（可选，未配置时计费页隐藏升级入口）
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
