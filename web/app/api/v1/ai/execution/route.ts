@@ -40,6 +40,7 @@ import {
   EXECUTION_CLAIM_STATUS,
   ExecutionClaimBusyError,
   ExecutionClaimOwnedByOtherError,
+  failExecutionClaim,
   finalizeExecutionClaim,
   releaseExecutionClaim,
   type ExecutionClaim,
@@ -175,7 +176,27 @@ async function postAgentExecution(req: NextRequest) {
       },
     );
     if (!tracked.plan) {
-      await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
+      // 失败必须可审计：把占位推进为 dead_letter（而非删除），执行列表可见原因。
+      // 语义分流：模型服务失败 ≠ 输出格式失败（此前一律显示「无法解析」，误导用户）。
+      if (tracked.failure?.kind === "provider") {
+        await failExecutionClaim({
+          wid: body.wid,
+          userId: ctx.payload.sub,
+          claim,
+          error: `AI provider error: ${tracked.failure.message}`,
+        });
+        claim = null;
+        return NextResponse.json(
+          { code: 503, message: apiMsg(req, "aiProviderError"), data: { reason: "provider" } },
+          { status: 503 },
+        );
+      }
+      await failExecutionClaim({
+        wid: body.wid,
+        userId: ctx.payload.sub,
+        claim,
+        error: tracked.failure?.message ?? "AI output could not be parsed",
+      });
       claim = null;
       return NextResponse.json(
         { code: 502, message: apiMsg(req, "aiOutputFormatError"), data: null },

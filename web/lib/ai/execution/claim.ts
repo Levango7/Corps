@@ -192,6 +192,53 @@ export async function finalizeExecutionClaim(input: {
   );
 }
 
+/**
+ * 模型/上游失败时把占位推进为 dead_letter，并写入可读原因（审计记录）。
+ *
+ * 与 releaseExecutionClaim 的区别：release 用于**用户输入/计划校验**失败
+ * （422，无执行价值，不该污染执行列表）；本函数用于**模型调用失败或输出不可解析**，
+ * 失败本身是产品事实——用户需要看到「这次委托失败了、为什么」，管理员也需要
+ * 可追溯的记录。守卫条件与 release 相同：只动自己仍持有的 fresh 占位。
+ */
+export async function failExecutionClaim(input: {
+  wid: string;
+  userId: string;
+  claim: ExecutionClaim;
+  error: string;
+  now?: Date;
+}): Promise<boolean> {
+  const now = input.now ?? new Date();
+  try {
+    const failed = await runWithWorkspace(
+      input.wid,
+      (tx) =>
+        runWithAuthOpTx(tx, "cron", async (tx2) => {
+          const updated = await tx2.agentExecution.updateMany({
+            where: {
+              id: input.claim.id,
+              workspaceId: input.wid,
+              status: EXECUTION_CLAIM_STATUS,
+              actorId: input.userId,
+              leaseUntil: timestampMatches(input.claim.leaseUntil),
+            },
+            data: {
+              status: "dead_letter",
+              lastError: input.error.slice(0, 2000),
+              leaseUntil: null,
+              finishedAt: now,
+            },
+          });
+          return updated.count === 1;
+        }),
+      input.userId,
+    );
+    return failed;
+  } catch (error) {
+    console.error("[execution-claim] failed to record failure:", error);
+    return false;
+  }
+}
+
 /** 模型/校验失败时只删除自己仍持有的占位。 */
 export async function releaseExecutionClaim(input: {
   wid: string;

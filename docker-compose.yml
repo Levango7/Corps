@@ -195,6 +195,12 @@ services:
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # 可选：模型 ID 覆盖（自建/聚合网关的模型命名与官方不同时使用；与 sidecar 的
+      # DEEPSEEK_MODEL 刻意分开命名，避免一套值被两个服务互相顶替）。
+      DEEPSEEK_CHAT_MODEL: ${DEEPSEEK_CHAT_MODEL:-deepseek-chat}
+      DEEPSEEK_REASONER_MODEL: ${DEEPSEEK_REASONER_MODEL:-deepseek-reasoner}
+      OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
+      OPENAI_REASONER_MODEL: ${OPENAI_REASONER_MODEL:-o3-mini}
       # Stripe（可选，未配置时计费页隐藏升级入口）
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}

@@ -38,10 +38,25 @@ export interface OrchestrationPlan {
   actions: AiAction[];
 }
 
+/**
+ * 方案生成失败类别。
+ *
+ * 此前两类失败都只返回 `plan: null`，API 层一律映射为「AI 输出无法解析」（502）。
+ * 实测把「DeepSeek 余额不足」也显示成解析失败——用户以为重试就好，实际是
+ * 服务端配置/账户问题；且失败后占位被删除，事后没有可审计的执行记录。
+ * 现在显式区分：
+ * - provider：模型服务调用本身失败（额度不足/限流/网络/鉴权），不是输出格式问题；
+ * - format：模型返回了内容但无法解析或不符合方案结构，可重试。
+ */
+export type OrchestrationFailure =
+  { kind: "provider"; message: string } | { kind: "format"; message: string };
+
 /** 联动方案生成结果（带计量）：plan + LLM usage（供 withUsageTracking 记账）。 */
 export interface OrchestrationWithUsage {
   plan: OrchestrationPlan | null;
   usage?: { inputTokens: number; outputTokens: number };
+  /** plan 为 null 时的失败类别与原因（供 API 层映射错误语义、落审计记录）。 */
+  failure?: OrchestrationFailure;
 }
 
 export interface SuggestOrchestrationOptions {
@@ -336,8 +351,9 @@ export async function suggestOrchestrationWithUsage(
       }),
     );
   } catch (e) {
-    console.error("[orchestrator] generateText 调用失败:", e instanceof Error ? e.message : e);
-    return { plan: null };
+    const message = e instanceof Error ? e.message : String(e);
+    console.error("[orchestrator] generateText 调用失败:", message);
+    return { plan: null, failure: { kind: "provider", message } };
   }
 
   // 3) 解析 + 校验规范化
@@ -347,11 +363,19 @@ export async function suggestOrchestrationWithUsage(
     parsed = JSON.parse(cleaned);
   } catch (e) {
     console.error("[orchestrator] JSON.parse 失败:", e, "raw:", cleaned.slice(0, 200));
-    return { plan: null };
+    return { plan: null, failure: { kind: "format", message: "model output is not valid JSON" } };
   }
   const plan = normalizePlan(parsed);
   if (!plan) {
     console.error("[orchestrator] normalizePlan 返回 null, raw:", cleaned.slice(0, 200));
+    return {
+      plan: null,
+      usage: {
+        inputTokens: llmResult.usage?.inputTokens ?? 0,
+        outputTokens: llmResult.usage?.outputTokens ?? 0,
+      },
+      failure: { kind: "format", message: "model output does not match the plan schema" },
+    };
   }
   // LLM 已真实消耗（即使 normalize 失败也要记账），usage 规范化同 assistant/orchestrator 口径
   const usage = {

@@ -402,7 +402,12 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
       },
     );
     if (!tracked.plan) {
-      throw new DecisionLoopError(502, "weekly decision plan could not be generated");
+      throw new DecisionLoopError(
+        502,
+        tracked.failure?.kind === "provider"
+          ? `weekly decision provider error: ${tracked.failure.message}`
+          : "weekly decision plan could not be generated",
+      );
     }
     const inputTokens = tracked.usage?.inputTokens ?? 0;
     const outputTokens = tracked.usage?.outputTokens ?? 0;
