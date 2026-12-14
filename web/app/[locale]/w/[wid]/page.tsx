@@ -34,6 +34,7 @@ import {
   Minimize2,
   Square,
   Maximize2,
+  RotateCcw,
   ChevronDown,
 } from "lucide-react";
 import { api } from "@/lib/api";
@@ -449,6 +450,21 @@ export default function HomePage({ params }: { params: Promise<{ wid: string }> 
                 >
                   <Upload size={15} />
                   <span className="hidden sm:inline">{t("importLayout")}</span>
+                </button>
+                {/* 恢复默认布局：修复历史半空/重叠布局（退出编辑时持久化） */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(t("resetLayoutConfirm"))) {
+                      gridRef.current?.resetLayout();
+                    }
+                  }}
+                  className="flex items-center gap-1.5 h-9 px-3 bg-[var(--surface)] border border-[var(--border)] text-[var(--fg-2)] rounded-[var(--radius-md)] text-[length:var(--text-sm)] font-[weight:var(--weight-medium)] hover:bg-[var(--surface-2)] transition-colors duration-[var(--motion-base)] focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:outline-none"
+                  aria-label={t("resetLayout")}
+                  title={t("resetLayout")}
+                >
+                  <RotateCcw size={15} />
+                  <span className="hidden sm:inline">{t("resetLayout")}</span>
                 </button>
               </div>
               <input
