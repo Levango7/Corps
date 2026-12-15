@@ -130,8 +130,10 @@ services:
       #   域名         → "example.com"，自动签发 + 自动续期 HTTPS
       #   http://<IP>  → 备案期用法，显式 http:// 前缀关闭自动 HTTPS
       CORPS_SITE_ADDRESS: ${CORPS_SITE_ADDRESS:?请在 deploy/.env.prod 设置 CORPS_SITE_ADDRESS（域名或 http://IP）}
-      # LiveKit 未启用时置空，Caddy 跳过该站点（见 Caddyfile.d/20-livekit.conf）
-      CORPS_LIVEKIT_SITE_ADDRESS: ${CORPS_LIVEKIT_SITE_ADDRESS:-}
+      # LiveKit 未启用时留空 → 回落占位站点 http://livekit.invalid（不申请证书、不对外服务）。
+      # ⚠️ 不能传空串：Caddy 的 {$VAR:默认} 只在变量未设置时生效，空串会展开成空 site
+      # block 并让整个 Caddyfile 校验失败（Caddy 2.10 实测）。
+      CORPS_LIVEKIT_SITE_ADDRESS: ${CORPS_LIVEKIT_SITE_ADDRESS:-http://livekit.invalid}
       ACME_EMAIL: ${ACME_EMAIL:?请在 deploy/.env.prod 设置 ACME_EMAIL（证书到期通知）}
       APP_UPSTREAM: ${APP_UPSTREAM:-app:3000}
       LIVEKIT_UPSTREAM: ${LIVEKIT_UPSTREAM:-livekit:7880}
@@ -143,6 +145,8 @@ services:
       - ./deploy/Caddyfile.d:/etc/caddy/Caddyfile.d:ro
       - caddy_data:/data      # 自动 HTTPS 的证书与 ACME 账户，**必须持久化**
       - caddy_config:/config
+    # Caddyfile 显式把管理端点绑定到容器回环 127.0.0.1:2019（不对外发布）；
+    # 这里探测 /config/ 判断 Caddy 已完成配置加载，admin off 时此探测必红。
     healthcheck:
       test: ["CMD", "wget", "--quiet", "--tries=1", "--spider", "http://127.0.0.1:2019/config/"]
       interval: 30s
