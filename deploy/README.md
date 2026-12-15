@@ -273,6 +273,9 @@ docker compose ... exec caddy caddy reload --config /etc/caddy/Caddyfile
 docker compose ... exec caddy caddy validate --config /etc/caddy/Caddyfile
 ```
 
+管理端点在 `Caddyfile` 里绑定为 `127.0.0.1:2019`（仅容器内可达、不映射到宿主机）：
+`caddy reload` 与 compose 的 healthcheck 都依赖它，不要改回 `admin off`。
+
 ---
 
 ## 7. 备份与恢复
