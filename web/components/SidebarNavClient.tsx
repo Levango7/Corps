@@ -138,7 +138,7 @@ export function SidebarNavClient({
                       onClick={onNavigate}
                       className={`relative flex items-center gap-[var(--space-3)] px-[var(--space-3)] h-9 rounded-[var(--radius-md)] text-[length:var(--text-base)] font-[weight:var(--weight-medium)] transition-colors duration-[var(--motion-fast)] ${
                         active
-                          ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+                          ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
                           : "text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
                       } ${mode === "desktop" && collapsed ? "justify-center px-0" : ""}`}
                       title={mode === "desktop" && collapsed ? label : undefined}
@@ -171,7 +171,7 @@ export function SidebarNavClient({
           onClick={onNavigate}
           className={`relative flex items-center gap-[var(--space-3)] px-[var(--space-3)] h-9 rounded-[var(--radius-md)] text-[length:var(--text-base)] font-[weight:var(--weight-medium)] transition-colors duration-[var(--motion-fast)] ${
             notifActive
-              ? "bg-[var(--accent-soft)] text-[var(--accent)]"
+              ? "bg-[var(--accent-soft)] text-[var(--accent-soft-fg)]"
               : "text-[var(--fg-2)] hover:bg-[var(--surface-2)] hover:text-[var(--fg)]"
           } ${mode === "desktop" && collapsed ? "justify-center px-0" : ""}`}
           title={mode === "desktop" && collapsed ? notificationsLabel : undefined}

@@ -203,44 +203,55 @@ body {
   padding-right: env(safe-area-inset-right, 0px);
 }
 
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
-}
+/**
+ * 元素级 reset 必须放进 `@layer base`。
+ *
+ * Tailwind v4 的工具类（`bg-[var(--accent)]` 等）在 `@layer utilities` 里；
+ * 未分层的元素选择器优先级高于所有 @layer，会把按钮背景/文字色、链接颜色
+ * 全部压回 `background:none` / `color:inherit`——实测登录页主按钮与首页
+ * 演示按钮都渲染成透明底（2026-12-14 前门验收发现）。放进 base 层后，
+ * 工具类可以正常覆盖默认值；元素自身的默认 reset 语义不变。
+ */
+@layer base {
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
 
-button {
-  cursor: pointer;
-  border: none;
-  background: none;
-}
+  button {
+    cursor: pointer;
+    border: none;
+    background: none;
+  }
 
-a {
-  color: inherit;
-  text-decoration: none;
-}
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
 
-ul,
-ol {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
+  ul,
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
 
-/* 移动端文本选择体验：输入框可选，正文不误选（长按 iOS 放大镜/Android 选择手柄） */
-input,
-textarea,
-select {
-  -webkit-user-select: text;
-  user-select: text;
-}
+  /* 移动端文本选择体验：输入框可选，正文不误选（长按 iOS 放大镜/Android 选择手柄） */
+  input,
+  textarea,
+  select {
+    -webkit-user-select: text;
+    user-select: text;
+  }
 
-img,
-svg {
-  display: block;
-  max-width: 100%;
+  img,
+  svg {
+    display: block;
+    max-width: 100%;
+  }
 }
 
 /* 强制尊重系统的"减少动态效果"偏好 */

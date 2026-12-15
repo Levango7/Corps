@@ -225,6 +225,7 @@ INTERNAL_EXACT = ("/api/{path}",)
 # 身份边界端点（逐条精确，不用前缀——/api/v1/auth/calendar/* 是真实业务端点不在排除列）
 IDENTITY_EXACT = frozenset(
     (
+        "/api/v1/auth/demo",
         "/api/v1/auth/login",
         "/api/v1/auth/logout",
         "/api/v1/auth/refresh",
