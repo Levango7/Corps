@@ -88,13 +88,21 @@ if command -v docker >/dev/null 2>&1; then
 fi
 
 # ── 网络侧诊断 ───────────────────────────────────────────────────────────────
-# 应用健康但探测不通时，问题在反代或端口，不在应用。
-log_info "从本机直连应用（绕过反代）以区分'应用挂了'与'反代挂了'："
-if curl -fsS -m 3 "${HEALTH_URL}" >/dev/null 2>&1; then
-  log_ok "直连成功——应用正常，问题在 Caddy。查：docker logs corps-caddy"
-else
-  log_warn "直连也失败——问题在应用或其下游（DB/Redis），不限于反代"
-fi
+# 复测的是同一个 HEALTH_URL（走反代），并未绕过反代；用状态码分诊，不再把所有
+# 失败都归因为「应用或其下游」。不加 -f（会折叠 >=400）；也不用 `|| echo 000`
+# （连接失败时 %{http_code} 已是 000，再 echo 会拼成 "000000" 匹配不到）；body 丢 /dev/null。
+_health_code="$(curl -s -o /dev/null -w '%{http_code}' -m 3 "${HEALTH_URL}" 2>/dev/null || true)"
+[[ -n "${_health_code}" ]] || _health_code="000"
+case "${_health_code}" in
+  403)          log_warn "反代返回 403——/api/health 被 Caddy 规则拦截（见 deploy/Caddyfile.d/10-app.conf）" ;;
+  301|302|308)  log_warn "反代返回 ${_health_code}——Caddy 做了重定向（检查客户端地址是否漏写 http:// 前缀）" ;;
+  502|504)      log_warn "反代返回 ${_health_code}——Caddy 到不了 app（查 app 容器与 corps-net 网络）" ;;
+  503)          log_ok   "应用返回 503——反代链路通，问题在应用下游（DB/Redis）" ;;
+  000)          log_warn "连接失败（000）——Caddy 未运行或端口不可达" ;;
+  200)          log_ok   "复测 200——与 health_poll 的判定不一致，复核监听地址/超时" ;;
+  *)            log_warn "未预期的 HTTP 状态：${_health_code}" ;;
+esac
+log_info "如需真正绕过反代直探应用：docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml exec -T app wget -qO- http://127.0.0.1:3000/api/health"
 
 printf '\n%s  健康检查失败（%s）%s\n' "${_C_BLD}${_C_RED}" "${HEALTH_URL}" "${_C_RST}" >&2
 printf '  如需回滚：bash deploy/scripts/rollback.sh\n\n' >&2
