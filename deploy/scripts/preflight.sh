@@ -316,8 +316,9 @@ ok "未发现已知坏值"
 # 哨兵值——但哨兵值是**全仓公开常量**：音视频 token 由它签发 = 任何人都能伪造凭证。
 # 因此这里必须把"模板照抄就能上线"这条路堵死。
 #
-# 「LiveKit 已启用」的判定口径与 Caddyfile.d/20-livekit.conf:19 完全一致：
-# 只有 CORPS_LIVEKIT_SITE_ADDRESS 非空时该站点才真被注册（空 site address 是合法空操作）。
+# 「LiveKit 已启用」的判定口径与 Caddyfile.d/20-livekit.conf 的站点地址默认值一致：
+# 只有 CORPS_LIVEKIT_SITE_ADDRESS 非空才反代到 LiveKit；留空时 Caddy 用占位
+# 地址 http://livekit.invalid 注册一个不申请证书、不对外服务的空站点。
 # 刻意**不用** LIVEKIT_UPSTREAM / LIVEKIT_URL 判定——两者在 compose 里都带默认值
 # （livekit:7880 / ws://livekit:7880），任何情况下都非空，拿它们当判据会永远误判为已启用。
 _LK_SENTINEL="UNUSED_LIVEKIT_DISABLED"
