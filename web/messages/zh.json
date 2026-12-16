@@ -2107,8 +2107,6 @@
     "subtitle": "拖拽排列你的工作区 Widget",
     "exportLayout": "导出布局",
     "importLayout": "导入布局",
-    "resetLayout": "恢复默认布局",
-    "resetLayoutConfirm": "将当前布局恢复为角色默认布局？退出编辑模式后保存。",
     "importLayoutDesc": "从JSON导入布局模板",
     "exportSuccess": "布局导出成功",
     "importSuccess": "布局导入成功",
