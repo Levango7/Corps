@@ -135,4 +135,49 @@ describe("AgentExecutionPanel", () => {
       "/w/wid-1/documents/doc-9",
     );
   });
+
+  it("移动端 compose：只渲染委托表单，不拉执行列表", async () => {
+    mockApi({ items: [{ ...base, status: "done" }] });
+    render(<AgentExecutionPanel wid="wid-1" section="compose" />);
+    expect(await screen.findByLabelText("inputLabel")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "start" })).toBeInTheDocument();
+    expect(screen.queryByText("listTitle")).not.toBeInTheDocument();
+    expect(mocks.api.mock.calls.some(([path]) => path === "/api/v1/ai/execution?wid=wid-1")).toBe(
+      false,
+    );
+  });
+
+  it("移动端 list：只渲染紧凑执行卡片，不渲染表单", async () => {
+    mockApi({ items: [{ ...base, status: "done" }] });
+    render(<AgentExecutionPanel wid="wid-1" section="list" />);
+    expect(await screen.findByText("完成决策")).toBeInTheDocument();
+    expect(screen.queryByText("listTitle")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("inputLabel")).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "openRunbook" })).toHaveAttribute(
+      "href",
+      "/w/wid-1/assistant/executions/execution-1",
+    );
+    expect(mocks.api.mock.calls.some(([path]) => String(path).includes("meeting-minutes"))).toBe(
+      false,
+    );
+  });
+
+  it("移动端 list：失败执行显示失败图标与原因", async () => {
+    mockApi({
+      items: [
+        {
+          ...base,
+          status: "dead_letter",
+          plan: { summary: "失败的委托", reasoning: "", actions: [] },
+          results: null,
+          lastError: "AI provider error: quota exceeded",
+        },
+      ],
+    });
+    const { container } = render(<AgentExecutionPanel wid="wid-1" section="list" />);
+    expect(await screen.findByText("statusDeadLetter")).toBeInTheDocument();
+    expect(container.querySelector('[data-status-icon="dead_letter"]')).not.toBeNull();
+    expect(container.querySelector('[data-status-icon="done"]')).toBeNull();
+    expect(screen.getByText(/quota exceeded/)).toBeInTheDocument();
+  });
 });
