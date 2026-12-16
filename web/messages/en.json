@@ -3376,6 +3376,7 @@
     },
     "execution": {
       "title": "Decision execution",
+      "mobileCompose": "Delegate",
       "subtitle": "Choose real materials and delegate once. Corps creates a sourced decision document, assigns tasks and notifies members with audit and rollback.",
       "sourceLabel": "Decision materials",
       "sourceHelp": "Only meeting minutes and documents you can view are listed. Choose up to 3.",
