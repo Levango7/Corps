@@ -98,13 +98,13 @@ describe("/api/health 503 响应体", () => {
     expect(raw).not.toContain("db.internal");
   });
 
-  it("超时分支：2s 无响应 → isTimeout=true", async () => {
+  it("超时分支：8s 无响应 → isTimeout=true", async () => {
     vi.useFakeTimers();
     try {
-      // $queryRaw 永不 resolve，只有 2s 超时竞速分支能结束请求
+      // $queryRaw 永不 resolve，只有 8s 超时竞速分支能结束请求
       h.queryRaw.mockReturnValue(new Promise(() => {}));
       const pending = call();
-      await vi.advanceTimersByTimeAsync(2_001);
+      await vi.advanceTimersByTimeAsync(8_001);
       const res = await pending;
       expect(res.status).toBe(503);
       const body = await res.json();
