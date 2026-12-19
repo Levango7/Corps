@@ -225,6 +225,20 @@ describe("markdownToPlainText", () => {
     const out = markdownToPlainText("a\n\n\n\nb");
     expect(out).not.toMatch(/\n{2,}/);
   });
+
+  it("markdown 表格：丢弃分隔行，单元格用 · 连接（决策列表预览不再露出竖线语法）", () => {
+    const md = [
+      "| 方案 | 隔离强度 | 维护成本 |",
+      "| --- | :---: | ---: |",
+      "| 应用层过滤 | 依赖代码自律 | 每加一个端点都要记得 |",
+      "| 数据库 RLS | 引擎强制 | 一次性定义 |",
+    ].join("\n");
+    const out = markdownToPlainText(md);
+    expect(out).not.toContain("|");
+    expect(out).not.toContain("---");
+    expect(out).toContain("方案 · 隔离强度 · 维护成本");
+    expect(out).toContain("数据库 RLS · 引擎强制 · 一次性定义");
+  });
 });
 
 describe("sortTasks", () => {
