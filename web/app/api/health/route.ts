@@ -11,17 +11,24 @@ import { withRed } from "@/lib/red-metrics";
  * 流量会被路由到一个必然报错的实例。因此这里真实执行一条 SELECT 1 探测。
  */
 async function getHealth(req: NextRequest) {
-  // Promise.race：DB 探测与 2 秒超时赛跑，防止 DB 挂起时 healthcheck 长时间阻塞
-  const TIMEOUT_MS = 2_000;
+  // Promise.race：DB 探测与 8 秒超时赛跑，防止 DB 挂起时 healthcheck 长时间阻塞。
+  // 8s 低于 pg 池取连接超时 10s（lib/prisma.ts）与 smoke curl --max-time 10，
+  // 覆盖冷启动/冷唤醒 2–8s 抖动；不接 withDbRetry 的 30s 预算（会超 curl 的 10s）。
+  const TIMEOUT_MS = 8_000;
+  // 提到 try 外声明：finally 也要清理，消除 DB 快速 reject 时定时器挂到超时的泄漏。
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  // 注意：Prisma 7 的 $queryRaw/$queryRawUnsafe 签名仅 (template|Sql, ...values)，
+  // 不接受 AbortSignal，也无文档化的 in-flight 查询取消 API。超时分支只是不再等待：
+  // SELECT 1 会在后台继续跑到自身结束才归还连接。本端点仅由 Docker healthcheck 与
+  // 低频定时 Smoke 调用，并发极低，该窗口在无流量放大下无害；不为此引入依赖或改
+  // lib/prisma.ts。
   try {
-    let timer: ReturnType<typeof setTimeout>;
     await Promise.race([
       prisma.$queryRaw`SELECT 1`,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("Database probe timeout")), TIMEOUT_MS);
       }),
     ]);
-    clearTimeout(timer!);
     return NextResponse.json({
       code: 200,
       data: {
@@ -58,7 +65,7 @@ async function getHealth(req: NextRequest) {
           db: "down",
           // 诊断字段（不含任何敏感信息）：让 503 的排查不必去翻日志就能区分
           // 「DB 挂起超时」与「连接/鉴权失败」。
-          //   isTimeout   : Promise.race 的 2s 超时分支（DB 无响应）
+          //   isTimeout   : Promise.race 的 8s 超时分支（DB 无响应）
           //   prismaCode  : 仅白名单 P####，是 Prisma 的公开错误码，不含主机/端口
           // 刻意不带 err.message / stack：Prisma 的 message 常含主机名+端口甚至
           // 连接串，写进响应体等于把 DATABASE_URL 泄露给未授权探活方。
@@ -69,6 +76,11 @@ async function getHealth(req: NextRequest) {
       },
       { status: 503 },
     );
+  } finally {
+    // 成功 / DB 快速 reject / 超时三条路径统一清理，避免活跃定时器泄漏。
+    if (timer !== undefined) {
+      clearTimeout(timer);
+    }
   }
 }
 
