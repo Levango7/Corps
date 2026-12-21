@@ -152,6 +152,16 @@ export const SUMMARY_LIMIT = 200;
  */
 export function markdownToPlainText(md: string, limit = SUMMARY_LIMIT): string {
   const text = md
+    // 表格分隔行（|---|---|）直接丢弃
+    .replace(/^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?\s*$/gm, "")
+    // 表格行转成「方案 · 隔离强度 · 维护成本」，避免列表预览露出原始竖线语法
+    .replace(/^\s*\|(.+)\|\s*$/gm, (_line: string, row: string) =>
+      row
+        .split("|")
+        .map((cell) => cell.trim())
+        .filter(Boolean)
+        .join(" · "),
+    )
     // 去除标题井号
     .replace(/^#{1,6}\s+/gm, "")
     // 去除强调/加粗/斜体

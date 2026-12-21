@@ -31,7 +31,7 @@ import { Skeleton } from "@/components/Skeleton";
 import { useToast } from "@/components/Toast";
 import EmptyState from "@/components/EmptyState";
 import { useTranslations } from "next-intl";
-import { relativeTime as sharedRelativeTime } from "@/lib/format";
+import { markdownToPlainText, relativeTime as sharedRelativeTime } from "@/lib/format";
 
 interface Decision {
   id: string;
@@ -67,43 +67,9 @@ interface DecisionsResp {
 }
 
 const PAGE_SIZE = 20;
-const SUMMARY_LIMIT = 200;
 const DEBOUNCE_MS = 300;
 
-// 相对时间戳：走共享 format.ts（阶段 2-6 i18n——经 useTranslations("time") 输出当前语言）
-
-/**
- * 将 markdown 转为纯文本并截取前 N 字符作为摘要。
- * 仅做轻量剥离（标题符号、强调、链接、代码、列表标记、HTML），
- * 不引入 markdown 解析依赖；摘要仅用于列表预览，完整内容在任务详情查看。
- */
-function markdownToPlainText(md: string, limit = SUMMARY_LIMIT): string {
-  const text = md
-    // 去除标题井号
-    .replace(/^#{1,6}\s+/gm, "")
-    // 去除强调/加粗/斜体
-    .replace(/(\*{1,3}|_{1,3})(.+?)\1/g, "$2")
-    // 去除行内代码反引号
-    .replace(/`([^`]+)`/g, "$1")
-    // 去除图片
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    // 链接保留文本
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    // 去除无序列表标记
-    .replace(/^\s*[-*+]\s+/gm, "")
-    // 去除有序列表标记
-    .replace(/^\s*\d+\.\s+/gm, "")
-    // 去除引用块 >
-    .replace(/^\s*>\s?/gm, "")
-    // 去除水平分隔线
-    .replace(/^---+\s*$/gm, "")
-    // 去除 HTML 标签
-    .replace(/<[^>]+>/g, "")
-    // 折叠多余空白
-    .replace(/\n{2,}/g, "\n")
-    .trim();
-  return text.length > limit ? `${text.slice(0, limit)}…` : text;
-}
+// 相对时间戳与 markdown 摘要统一走共享 format.ts，避免各页面各自维护一份实现。
 
 export default function DecisionsPage({ params }: { params: Promise<{ wid: string }> }) {
   const { wid } = use(params);
