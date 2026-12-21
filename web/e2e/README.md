@@ -28,6 +28,35 @@ npx playwright test e2e/logout-cache.spec.ts
 - **本机 3000 常被别的服务占**（Grafana 等容器会绑 `127.0.0.1:3000`，而 Node 的
   `localhost` 解析可能命中它）——换端口 + `PLAYWRIGHT_BASE_URL` 显式指路，别怀疑用例。
 
+## 决策执行主旅程（stub provider，不花钱、不依赖外网）
+
+`e2e/agent-execution-stub.spec.ts` 用同目录的 `stub-llm-server.ts`（OpenAI 兼容
+`/v1/chat/completions`）代替真实模型。CI 的 E2E job 会另起一个 `next start -p 3001`，
+**只给这个 server** 配 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（指向用例自起的 :4010 stub）
+与 `CRON_SECRET`，再单独跑本文件（见 ci.yml `Run stub-provider decision execution E2E`）。
+本地跑法：
+
+```bash
+# 终端 A：server 的模型地址指向本机 stub（另设非空 key 让 isAiConfigured 为真）
+cd web && DEEPSEEK_API_KEY=e2e-stub-key DEEPSEEK_BASE_URL=http://127.0.0.1:4010/v1 \
+  CRON_SECRET=e2e-cron-secret RATE_LIMIT_DISABLED=1 npx next dev -p 3100
+
+# 终端 B：stub 由用例自己起（test.beforeAll），worker 由用例调 /api/cron/agent-execution 驱动
+E2E_STUB_AI=1 CRON_SECRET=e2e-cron-secret PLAYWRIGHT_BASE_URL=http://localhost:3100 \
+  RATE_LIMIT_DISABLED=1 npx playwright test e2e/agent-execution-stub.spec.ts
+```
+
+- **别把配了 stub key 的 server 给其它用例用**：只要 `DEEPSEEK_API_KEY` 非空，
+  `isAiConfigured()` 就为真，决策保存等路径会真的发模型请求（实测 `decision-loop.spec.ts`
+  因此失败）。所以 CI 用独立端口 + 独立 step；本地也只对这一条 spec 跑。
+- stub 端口默认 `4010`，与 server 的 `DEEPSEEK_BASE_URL` 必须一致；
+  要换端口就同时设 `E2E_STUB_LLM_PORT` 与 `DEEPSEEK_BASE_URL`。
+- 用例显式 `test.skip` 的条件是 `E2E_STUB_AI !== "1"` 或未设 `CRON_SECRET`，
+  所以普通本地跑全套不会红，只是跳过。
+- 它验证的是「真 HTTP → AI SDK → 计划校验 → pending → cron worker → 文档/任务/通知 →
+  台账备注 → 撤销」整条生产路径；**不验证模型输出质量**（那是 `eval/` 与
+  `E2E_REAL_AI=1` 的真实模型腿的事）。
+
 ## 三类"看着红、其实是设计"的用例
 
 1. **`ui-visual.spec.ts`（视觉回归）——CI-only，本地整文件 skip。**
