@@ -870,6 +870,37 @@ jobs:
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:3000
           RATE_LIMIT_DISABLED: "1"
+      # 决策执行 stub-provider 主旅程：单独起第二个 server（:3001）且只给这个 server 配
+      # DEEPSEEK_API_KEY/BASE_URL 指向本机 stub（用例内 test.beforeAll 起 :4010）。
+      # 不给主 server（:3000）配 key：其他 58 个用例里的 AI 调用会因此改走网络/失败
+      # （实测 decision-loop.spec.ts 保存决策会触发模型调用，2026-12-22）。
+      - name: Run stub-provider decision execution E2E
+        shell: bash
+        run: |
+          nohup npx next start -p 3001 > next-start-stub.log 2>&1 &
+          echo $! > next-stub.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://localhost:3001/api/health > /dev/null; then
+              echo "stub-config server ready"
+              break
+            fi
+            sleep 2
+          done
+          curl -sf http://localhost:3001/api/health > /dev/null || { cat next-start-stub.log; exit 1; }
+          npx playwright test --config playwright.config.ts e2e/agent-execution-stub.spec.ts
+        env:
+          DATABASE_URL: postgresql://postgres:test@localhost:5432/corps_test
+          JWT_ACCESS_SECRET: "ci-test-access-secret-32chars-min"
+          JWT_REFRESH_SECRET: "ci-test-refresh-secret-32chars-min"
+          BETTER_AUTH_SECRET: "ci-test-better-auth-secret-32chars"
+          NEXT_PUBLIC_APP_URL: http://localhost:3001
+          RATE_LIMIT_DISABLED: "1"
+          DEEPSEEK_API_KEY: "e2e-stub-key"
+          DEEPSEEK_BASE_URL: "http://127.0.0.1:4010/v1"
+          CRON_SECRET: "e2e-cron-secret"
+          E2E_STUB_AI: "1"
+          E2E_STUB_LLM_PORT: "4010"
+          PLAYWRIGHT_BASE_URL: http://localhost:3001
       - name: Stop production server
         if: always()
         shell: bash
@@ -877,6 +908,10 @@ jobs:
           if [ -f next.pid ]; then
             kill "$(cat next.pid)" 2>/dev/null || true
             rm -f next.pid
+          fi
+          if [ -f next-stub.pid ]; then
+            kill "$(cat next-stub.pid)" 2>/dev/null || true
+            rm -f next-stub.pid
           fi
       # 视觉回归基线产物：首跑以 missing 模式记录的基线在此下载，
       # 提交入库后纳入后续所有 PR 的像素比对。
