@@ -12,6 +12,7 @@ import {
   appendFollowUpSection,
   FOLLOW_UP_HEADING,
   loadWeeklyFollowUp,
+  loadWeeklyFollowUpDetails,
   stripFollowUpSection,
 } from "@/lib/ai/execution/follow-up";
 import {
@@ -109,6 +110,43 @@ describe("weekly decision follow-up", () => {
     expect(block).toContain("weekly-2026-11-23");
     expect(block).toContain("上周无决策记录");
     expect(mocks.findTasks).not.toHaveBeenCalled();
+  });
+
+  it("details.hit 只在真正读到上一周执行时为 true，无记录 / 无权 / 占位均不算", async () => {
+    const empty = await loadWeeklyFollowUpDetails("wid-1", "user-1", "member", now);
+    expect(empty).toMatchObject({ week: "weekly-2026-11-23", hit: false });
+
+    mocks.findExecution.mockResolvedValue({ ...doneExecution, actorId: "user-2" });
+    const noAccess = await loadWeeklyFollowUpDetails("wid-1", "user-1", "member", now);
+    expect(noAccess.hit).toBe(false);
+
+    mocks.findExecution.mockResolvedValue({
+      ...doneExecution,
+      actorId: "user-1",
+      status: "planning",
+    });
+    const planning = await loadWeeklyFollowUpDetails("wid-1", "user-1", "member", now);
+    expect(planning.hit).toBe(false);
+  });
+
+  it("details.hit 对已读到的失败、撤销、在途执行也为 true（备注仍是回访事实）", async () => {
+    for (const status of ["done", "dead_letter", "rolled_back", "pending", "processing"]) {
+      mocks.findExecution.mockResolvedValue({ ...doneExecution, status });
+      mocks.findTasks.mockResolvedValue(tasks);
+      const details = await loadWeeklyFollowUpDetails("wid-1", "user-1", "member", now);
+      expect(details.hit, status).toBe(true);
+      expect(details.week).toBe("weekly-2026-11-23");
+      expect(details.markdown).toContain(FOLLOW_UP_HEADING);
+    }
+  });
+
+  it("读取异常降级为不可用说明时 hit 为 false", async () => {
+    mocks.runWithWorkspace.mockRejectedValue(new Error("db unavailable"));
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    const details = await loadWeeklyFollowUpDetails("wid-1", "user-1", "member", now);
+    expect(details.hit).toBe(false);
+    expect(details.markdown).toContain("暂时不可用");
+    errorLog.mockRestore();
   });
 
   it("普通成员不能读取他人上周执行的任务事实", async () => {

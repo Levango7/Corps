@@ -1,8 +1,8 @@
 -- corps 数据库 schema（由 pg_dump --schema-only 生成 + RLS 层来自 rls-activate.sql）
--- 生成时间: 2026-12-05（pg_dump 18.6，--no-owner --no-privileges --no-policies；
+-- 生成时间: 2026-12-21（pg_dump 18.6，--no-owner --no-privileges --no-policies；
 --   按 docs/audit/MATURITY-2026Q4-BATCH2.md §3 的增量拼接口径补行，
 --   新增行与 pg_dump 对已迁移库的产物逐字相同）
--- 对应迁移: 20261205120000_agent_execution_corrections（110 表；含 #425 交付 webhook/reconcile 两表、main 执行租约/复合外键、决策台账人工备注、驾驶舱窗口索引与人工纠偏日志）
+-- 对应迁移: 20261221060000_ai_usage_cost_priced（110 表；ai_usage_logs 增加 cost_priced：未知模型不再按 DeepSeek 费率估值）
 -- 表结构权威 = web/prisma/schema.prisma + web/prisma/migrations/；
 -- RLS 权威 = 下方 rls-activate.sql（entrypoint 实际执行的就是它，守卫测试亦以它为准）。
 --
@@ -382,6 +382,7 @@ CREATE TABLE public.ai_usage_logs (
     output_tokens integer DEFAULT 0 NOT NULL,
     total_tokens integer DEFAULT 0 NOT NULL,
     cost double precision DEFAULT 0 NOT NULL,
+    cost_priced boolean DEFAULT true NOT NULL,
     duration_ms integer DEFAULT 0 NOT NULL,
     success boolean DEFAULT true NOT NULL,
     created_at timestamp with time zone DEFAULT CURRENT_TIMESTAMP NOT NULL
@@ -38369,4 +38370,3 @@ ALTER TABLE ONLY public.key_results
 -- ─── 增量 2026-12-03：ai_execution_plans 执行租约 ───
 ALTER TABLE public.ai_execution_plans
   ADD COLUMN executing_until timestamp with time zone;
-

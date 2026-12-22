@@ -11,7 +11,7 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
  *  - 模态：badge {current,total:4}；X（skipAria）折叠回气泡并返还焦点；
  *    展开后首个可聚焦元素获得焦点
  *  - 步进：CTA href 存在则 router.push；rAF 后 next()；最后一步 → complete()
- *  - taskCount>0 时 step 1 跳到 step 2（effectiveStep）
+ *  - step2 指向助手页的示例材料委托入口（?example=1）；taskCount 不再跳过该步
  *  - skip：localStorage 标记 + onboarding_skip + onDismiss；
  *    complete：localStorage 标记 + onboarding_complete + onDismiss
  */
@@ -139,11 +139,11 @@ describe("Onboarding", () => {
     expect(screen.getByRole("heading", { name: "onboarding:step2.title" })).toBeInTheDocument();
   });
 
-  it("step2 CTA：router.push(/w/{wid}/board) 并前进到 step3", () => {
+  it("step2 CTA：router.push(/w/{wid}/assistant?example=1) 并前进到 step3", () => {
     openAt(1);
     h.push.mockClear();
     fireEvent.click(screen.getByRole("button", { name: "onboarding:step2.cta" }));
-    expect(h.push).toHaveBeenCalledWith(`/w/${WID}/board`);
+    expect(h.push).toHaveBeenCalledWith(`/w/${WID}/assistant?example=1`);
     expect(screen.getByText(`onboarding:badge:{"current":3,"total":4}`)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "onboarding:back" })).toBeInTheDocument();
   });
@@ -190,16 +190,15 @@ describe("Onboarding", () => {
     expect(screen.queryByRole("button", { name: "onboarding:openGuide" })).not.toBeInTheDocument();
   });
 
-  it("引导进行中 taskCount 变 >0：step1 跳过到 step2（badge current=3）", () => {
+  it("引导进行中 taskCount 变 >0：不再跳过 step2，仍去助手页体验示例委托", () => {
     const { rerender } = renderOnboarding();
     fireEvent.click(screen.getByRole("button", { name: "onboarding:openGuide" }));
     fireEvent.click(screen.getByRole("button", { name: "onboarding:step1.cta" }));
     expect(screen.getByText(`onboarding:badge:{"current":2,"total":4}`)).toBeInTheDocument();
     rerender(<Onboarding wid={WID} taskCount={1} memberCount={3} onDismiss={vi.fn()} />);
-    expect(screen.getByText(`onboarding:badge:{"current":3,"total":4}`)).toBeInTheDocument();
-    // 跳过后 CTA 是 step3 的（前往成员页）
-    fireEvent.click(screen.getByRole("button", { name: "onboarding:step3.cta" }));
-    expect(h.push).toHaveBeenCalledWith(`/w/${WID}/members`);
+    expect(screen.getByText(`onboarding:badge:{"current":2,"total":4}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:step2.cta" }));
+    expect(h.push).toHaveBeenCalledWith(`/w/${WID}/assistant?example=1`);
   });
 
   it("onboarding_start 只埋点一次（taskCount 0→1→0 重渲染）", () => {

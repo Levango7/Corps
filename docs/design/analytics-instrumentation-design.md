@@ -6,6 +6,8 @@
 - **范围声明**：本文档为实施设计，不含任何产品代码改动。webhook 侧 4 个事件（subscription_activated / payment_failed / subscription_renewed / subscription_churned）由支付线团队顺带落地（见 §2.7），不列入本埋点线实施范围。
 - **关联文件**：web/app/api/v1/events/route.ts、web/lib/analytics.ts、web/lib/analytics-server.ts、web/app/api/v1/workspaces/[wid]/analytics/overview/route.ts、web/prisma/schema.prisma
 
+> **2026-12-21 后续更新**：activation 已改为「注册后 15 分钟内首条 `decision_execution_done`（非 weekly-*）→ `activation_completed`」，激活漏斗中间步改为 `decision_execution_done`。本文中「首个他派任务 / selfAssigned / create_task 激活」的段落为历史实施记录，现行口径以代码与 `docs/audit/FULLSTACK-REVIEW-2026-12-20.md` §14 为准。
+
 ---
 
 ## 1. 现状核实结论

@@ -1,8 +1,10 @@
-# corps — 讨论结论自动落位成任务
+# corps — 把一次委托，变成可执行的决策
 
 ![CI](https://github.com/Levango7/Corps/actions/workflows/ci.yml/badge.svg)
 
-面向 **5–30 人中小团队**的协作办公系统：以工作区任务看板为锚点，让每一次讨论的结论自动固化为**决策记录**（版本留痕、双向回链任务）——"为什么这么定"永远可查，不再散落在聊天记录里。
+面向 **5–30 人项目团队**的 AI 原生办公系统：把一次委托变成**有依据、有责任人、可纠偏、可回滚的决策执行**。
+
+> 2026-11-30 起，唯一主线是「AI 原生决策执行系统」（ADR-018）：输入目标与最多 3 份真实材料 → AI 生成带来源编号的决策文档、指派给真实成员的任务和站内通知 → 人查看执行台账、纠偏或回滚 → 每周回访上周任务的真实状态。统一口径见 [产品定位 v3](docs/design/POSITIONING-2026-12.md)。
 
 > 15 分钟上手 · 中英双语 · 免费版最多 10 人（非"全功能"，受限项见下方定价行）
 
@@ -23,13 +25,25 @@ corps 把这个断点补上：
 | **一键导出 PDF** | 任务决策记录与文档导出为排版良好的 PDF（打印 CSS 方案，深色主题自动浅色输出） |
 | **Markdown 工具栏 + 模板库** | 粗体/表格/代码块一键插入；三个决策模板（方案对比 / 事故复盘 / 立项决议） |
 | **中英双语** | 全站 UI 完整双语，`/en` 前缀路由 + 一键切换 |
-| **AI 辅助能力** | 17 个 AI 能力作为助手嵌入流程（续写/摘要/翻译/问答/任务拆解/日报/项目洞察…），所有建议都需用户确认后才落位；AI 不直接修改业务数据。口径注：17 为**面向用户的能力数**（用户可见的功能入口），实现面为 38 个 AI 生成端点（一个能力可由多个端点支撑） |
+| **AI 决策执行** | 一次委托自动产出**决策文档 + 指派任务 + 站内通知**；只执行受限白名单动作，执行前做来源/权限/计划校验与幂等占位；人查看台账、改派/改期/关闭、整笔回滚。旧有的 17 类建议型 AI 能力保留为辅助入口 |
 
 **Free 可用 17 项（22 项功能中：14 项全量 + 3 项受限——≤10 人 / 最近 10 条决策 / 10MB 附件）** · Pro ¥29.9/人/月（年付 ¥299）。逐项 Free/Pro 归属以站内定价页 `web/lib/pricing.ts` 的矩阵为准，本文件不再重复罗列，避免两处口径漂移。
 
-## AI 辅助能力
+## AI 决策执行：一条主线，辅助能力在外围
 
-corps 是**办公系统**，AI 只是辅助：17 个 AI 能力分布在文档、知识、任务、协作、日程各处，用来减少重复劳动（续写、摘要、提取、建议），不改变"人做决定、人确认落位"的主流程。所有建议需人工确认后才会写入，AI 不直接修改业务数据。
+2026-11-30 用户拍板「路径 A」（见 [ADR-018](docs/decisions/ADR-018-AI原生决策执行系统.md)）后，AI 从建议层提升为**执行层**，但只开放一条楔子，不扩张成通用 Agent：
+
+> **一次委托 → 带来源编号的决策文档 → 分配给真实成员的任务 → 站内通知 → 周回访 → 人工纠偏 / 整笔回滚**
+
+- **委托**：在 `/w/{wid}/assistant` 用一句话说明目标，可选最多 3 份文档或会议纪要。服务端逐条鉴权、只接受引用、不接受客户端提交的正文。
+- **执行**：模型只生成受限计划；worker 只执行白名单动作 `createDocument` / `createTask` / `notify`。`planning` 占位与 `(workspaceId, delegationId)` 唯一键防并发重复；输入/输出/动作数都有上限。
+- **信任边界**：材料与用户输入作为不可信数据进入 user 段；AI 写动作必须挂在已有决策（建议通道）或服务端持有的 `agent_execution` 租约（执行通道）上。`[S#]` 必须紧跟 `[S#]「原文摘录」`，服务端对摘录做归一化后校验它是对应编号材料实际送入模型片段的连续子串（至少 8 个字符）；**仍不宣称**摘录在语义上支持结论。
+- **人的位置**：人是委托者、纠偏者和最终责任人。**没有单独的「批准执行」步骤**——委托即授权；人在执行台账查看产物与 KPI，改派 / 改期 / 关闭 / 写备注，仅未修改的产物可整笔回滚。纠偏与回滚全程留痕。
+- **周循环**：每个工作区可配置一条周运营决策计划；cron 到期生成下一次执行，并把上一周任务事实注入回访。
+
+### 辅助 AI 能力（保留，但不是增长方向）
+
+17 类面向用户的建议型 AI 能力（续写、摘要、翻译、问答、任务拆解、日报、项目洞察、会议流程、日程排程等）仍嵌在文档、知识、协作、日程各入口，实现面为 38 个 AI 生成端点（一个能力可由多个端点支撑）。它们属于**辅助入口**；冻结期内只修安全、正确性和必要回归，不再作为新功能扩张方向。
 
 | 域 | 能力 |
 |---|---|
@@ -56,7 +70,7 @@ corps 是**办公系统**，AI 只是辅助：17 个 AI 能力分布在文档、
 - **租户隔离（双层防御）**：`schema.prisma` 共 110 张表（110 个模型，全部显式 `@@map`，表名不靠猜）。其中 **84 张含 `workspaceId` 的租户表全部启用 `ENABLE + FORCE ROW LEVEL SECURITY` 并配有策略，另有 9 张虽无 `workspaceId` 但也已入引擎层**（`workspaces` 按成员资格、`conversation_members` / `chat_presences` / `message_reads` / `calendar_connections` / `task_calendar_events` / `task_labels` / `push_subscriptions` / `push_tokens` 按用户或成员关系），合计 **93 张受保护、318 条策略**——这 9 张的存在同时说明"按 `app.user_id` 做引擎层判定"的机制已在激活脚本与 CI 加固模式里实际运转，不是纸面能力。**激活通道 2026-12-02 已打通到任意形态**：`db/rls-activate.sql` 改造为纯 SQL（无 psql 元命令/变量），既可 `psql -f`，也可 `prisma db execute --file`（serverless 形态此前正因含 psql 专有语法而无路可走）；口令独立成 `db/rls-set-app-password.sql`，回滚为 `db/rls-deactivate.sql`，操作手册见 `docs/runbook-rls-activation.md`。**2026-12-06 生产只读实测：RLS 已激活（81/81/272，100 表），应用连接 `corps_app`（NOBYPASSRLS）；但生产 schema 停在 2026-11-13/56 迁移，缺当前 11 张新表，尚未收敛到 110 表/93/318。迁移 + 重跑激活前只能标「已激活但覆盖不完整」**，通电状态与对外口径以 `docs/security/COMPLIANCE-MAPPING-v0.md` 页首声明为准（证据 `docs/audit/RLS-PRODUCTION-POSTURE-2026-12-06.md`）。由 CI 的 `rls-coverage`（租户表 ENABLE + FORCE + 策略三态齐备 + **激活通道形态门禁**：激活脚本若退回 psql 专有语法即红）、`schema-drift`（schema ↔ 已部署库逐项比对）与 `check_rls_exemptions.py`（**豁免登记表，只允许收缩**）三道门禁守护。
 
   余下 **17 张未入引擎层**，按成因分四类，处置代价并不相同（详见 `docs/decisions/ADR-010-RLS豁免登记表.md`）：**P · 有租户父级 9 张**（`ai_messages`、`assistant_messages`、`database_fields`/`database_records`/`database_views`、`decision_action_items`、`file_versions`、`meeting_participants`、`yjs_persistence`）——同事务内会被父表策略拒绝而整体回滚，属**纵深防御少一层**而非当前越权面，但独立事务写或只改子表的路径拦不住——已按 ADR-010 登记为**已接受残余风险**（维持同事务回滚兜底）；**G1 · Better Auth 身份域 4 张**（`users`/`sessions`/`accounts`/`verifications`，无租户键、由认证层自管，永久豁免）；**G2 · 支付幂等 2 张**（`processed_payment_events`/`processed_stripe_events`，webhook 须跨租户判重，永久豁免）；**G3 · 用户级有主表 2 张**（`notification_preferences`/`ai_voice_preferences`，都有 `userId → users`，机制现成，是**最便宜的可收编项**；原第三张 `push_tokens` 已于 2026-10-01 试点收编入引擎层，见上文 93 张之列）。原 **G4 · 无归属键 1 张**（`share_access_logs`，装分享访问审计含 IP/UA）已于 2026-10-01 以"写入时反查实体行落 `workspace_id` 列"方式收编（迁移 `20261001000001`，历史孤儿行落 NULL、对应用不可见）——至此"无任何归属键"一类清零。这 17 张**一张都没有 `workspaceId` 列**，因此都不受"应用层 workspaceId 过滤"的保护。**原 P 类的 `key_results` 已于 2026-12-02 收编**：评估复核发现 `objectives/[oid]/key-results/[krid]` 路由缺租户归属校验，而该表原不在引擎层保护范围；在 `workspace_id` 迁移上生产前，父表回滚兜底不成立 ⇒ 跨租户改/删他人关键结果可达（已实测复现）；现已补 `workspace_id` 列（迁移 `20261202000000_add_key_results_workspace_id`）+ 四条策略 + 应用层归属校验，豁免基线 18 → 17。
-- **CI 关卡**（12 个 job）：lint（eslint + prettier + `tsc --noEmit`）/ 覆盖率棘轮（四档百分比 + **零行覆盖文件清单只允许收缩**：实测 707 个文件里 646 个行覆盖为 0，而它们照样往 functions/branches 计数器里送条目，把全库 functions 抬成 58.73%、只看被测到的那 61 个文件实为 46.86%——所以百分比之外另立清单口径）/ RLS 覆盖率（租户表 ENABLE+FORCE+策略三态 + **豁免登记表**）/ schema 漂移 / API 契约 / **角色权限门禁**（写 handler 是否真的调用权限矩阵，四档基线只允许收缩）/ 安全审计 / 单测+集成 / **加固模式回归**（以 `NOBYPASSRLS` 最小权限角色 + RLS 激活跑集成测试）/ 浏览器 E2E / 生产构建 / 镜像发布。**新增的两道登记表门禁自身也进 CI 跑注入式自检**（RLS 豁免登记表 4 类红因 / 5 条变异，零覆盖棘轮 3 类红因 / 6 条变异），防止判据悄悄失效后永远绿灯。状态见页首徽章——**徽章是刻意加的：此前长红三周无人发现，正因为仓库里没有任何 CI 状态出口**
+- **CI 关卡**（14 个 job）：lint（eslint + prettier + `tsc --noEmit`）/ 覆盖率棘轮（四档百分比 + **零行覆盖文件清单只允许收缩**：实测 707 个文件里 646 个行覆盖为 0，而它们照样往 functions/branches 计数器里送条目，把全库 functions 抬成 58.73%、只看被测到的那 61 个文件实为 46.86%——所以百分比之外另立清单口径）/ RLS 覆盖率（租户表 ENABLE+FORCE+策略三态 + **豁免登记表**）/ schema 漂移 / API 契约 / **角色权限门禁**（写 handler 是否真的调用权限矩阵，四档基线只允许收缩）/ 安全审计 / 单测+集成 / **加固模式回归**（以 `NOBYPASSRLS` 最小权限角色 + RLS 激活跑集成测试）/ 浏览器 E2E / 生产构建 / 镜像发布。**新增的两道登记表门禁自身也进 CI 跑注入式自检**（RLS 豁免登记表 4 类红因 / 5 条变异，零覆盖棘轮 3 类红因 / 6 条变异），防止判据悄悄失效后永远绿灯。状态见页首徽章——**徽章是刻意加的：此前长红三周无人发现，正因为仓库里没有任何 CI 状态出口**
 - **可复现的部署**：镜像发布到 GHCR，`docker compose up -d` 一键起全栈（app + PostgreSQL + Redis + cron 调度器 + LiveKit）
 - **AI 安全约束（2026-12-02 起由代码强制，不再只是口径）**：① **服务端确认态**——跨能力联动方案落库到 `ai_execution_plans`（状态机 proposed → executing → executed/rejected，30 分钟过期），执行只接受 `planId`，**服务端执行的是自己持有的动作**，客户端至多选择执行其中哪几个，不再能提交服务端没提议过的动作；② **决策锚点强制绑定**——AI 写操作（建任务/文档/会议/公告/通知、改任务状态、写知识图谱）必须携带一条属于本工作区的**已存在决策**，无引用即被拒（`createDecision` 豁免：决策本身正在产生）；③ **prompt 注入隔离**——system 段只放固定指令，一切工作区内容与用户输入放 user 段并用 `wrapUntrusted` 包裹为「不可信数据」。三条各有 CI 门禁守护（`scripts/check_ai_write_binding.py`，带注入式自检）；旧口径「所有 AI 建议均需用户确认后才落位」在此之前只是文档承诺——客户端可直接提交任意动作执行；AI 用量按工作区**计量 + 超限拦截**（Token / 调用次数 / 成本三维写入 `AiUsageLog`；达 `AiUsageLimit` 后接入计量的 AI 路由在调用前返回 429，计量与判定均走 RLS GUC 事务——加固模式下同样生效）
 
@@ -134,11 +148,7 @@ api/          # openapi.yaml 契约
 ```
 
 ## 链接
-- **在线体验**：暂无固定域名实例。2026-10-03 已验证「无 VPS 也能让 Smoke 变绿」的路径——用
-  Cloudflare 临时隧道（`cloudflared tunnel --url http://127.0.0.1:<APP_PORT>`）把本机 compose 实例
-  暴露为公网 URL，再把该 URL 配成仓库变量 `SMOKE_TARGET_URL`，Smoke 由长期 `skipped` 转为
-  **success**（run 37088570921，日志实测 `HTTP 200` + `{"status":"ok","db":"up"}`）。
-  隧道地址每次重启即变，**不作为对外实例**，正式域名待 VPS / 托管落地后回填。
+- **试用 / 演示**：<https://corps-five.vercel.app>（Vercel 上的试用实例，**非正式交付形态**，可用性可能波动；正式交付走客户侧私有化部署包，见 [部署手册](docs/runbook-deploy.md)）。演示入口由 `DEMO_LOGIN_ENABLED` 控制，默认关闭。
 - **变更日志**：[CHANGELOG.md](./CHANGELOG.md)
 - **部署手册**：[docs/runbook-deploy.md](./docs/runbook-deploy.md)
 - **发布页**：[Releases](https://github.com/Levango7/Corps/releases)（v0.5.0–v0.7.2 已于 2026-10-01 补齐，v0.8.0 起逐个补齐；其中 v0.7.1 无容器镜像）

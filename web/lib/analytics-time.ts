@@ -43,4 +43,5 @@ export const CORE_EVENTS = new Set([
   "create_comment",
   "create_decision",
   "invite_member",
+  "decision_execution_done",
 ]);

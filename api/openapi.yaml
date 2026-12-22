@@ -17333,11 +17333,13 @@ components:
       properties:
         data:
           type: object
-          required: [totalCalls, totalTokens, totalCost, byCapability]
+          required: [totalCalls, totalTokens, totalCost, unpricedCalls, unpricedTokens, byCapability]
           properties:
             totalCalls: { type: integer, minimum: 0 }
             totalTokens: { type: integer, minimum: 0 }
             totalCost: { type: number, minimum: 0 }
+            unpricedCalls: { type: integer, minimum: 0 }
+            unpricedTokens: { type: integer, minimum: 0 }
             avgDurationMs: { type: number, minimum: 0 }
             byCapability:
               type: array
@@ -17348,6 +17350,8 @@ components:
                   calls: { type: integer, minimum: 0 }
                   tokens: { type: integer, minimum: 0 }
                   cost: { type: number, minimum: 0 }
+                  unpricedCalls: { type: integer, minimum: 0 }
+                  unpricedTokens: { type: integer, minimum: 0 }
     Envelope_AiUsageDashboard:
       allOf:
         - $ref: '#/components/schemas/Envelope'
@@ -17362,15 +17366,27 @@ components:
                 calls: { type: integer, minimum: 0 }
                 tokens: { type: integer, minimum: 0 }
                 cost: { type: number, minimum: 0 }
+                unpricedCalls: { type: integer, minimum: 0 }
+                unpricedTokens: { type: integer, minimum: 0 }
             month:
               type: object
               properties:
                 calls: { type: integer, minimum: 0 }
                 tokens: { type: integer, minimum: 0 }
                 cost: { type: number, minimum: 0 }
+                unpricedCalls: { type: integer, minimum: 0 }
+                unpricedTokens: { type: integer, minimum: 0 }
             topCapabilities:
               type: array
-              items: { type: object }
+              items:
+                type: object
+                properties:
+                  capability: { type: string }
+                  calls: { type: integer, minimum: 0 }
+                  tokens: { type: integer, minimum: 0 }
+                  cost: { type: number, minimum: 0 }
+                  unpricedCalls: { type: integer, minimum: 0 }
+                  unpricedTokens: { type: integer, minimum: 0 }
     Envelope_AiVoiceCommand:
       allOf:
         - $ref: '#/components/schemas/Envelope'

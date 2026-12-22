@@ -4,6 +4,7 @@
 - **状态**：ACCEPTED（2026-08-26 用户拍板通过——北极星 WAW、护栏 H1-H3、9 个新增事件与 props 增强、统计口径修正 D1-D3 全部批准；埋点实施列入开发排期）
 - **维护**：平台能力决策分析师｜依据：SPEC.md §2（P2 数据埋点）、§9 AC-07、现有埋点实现代码
 - **关联**：web/app/api/v1/events/route.ts（事件白名单）、web/lib/analytics.ts（客户端 SDK）、web/lib/analytics-server.ts（服务端打点）、web/app/api/v1/workspaces/[wid]/analytics/overview/route.ts（统计口径）、docs/decisions/ADR-008-国际化方案.md（S1 触发信号依赖本文档的 landing_view）
+- **2026-12-21 口径更新**：激活改为「注册后 15 分钟内完成首条决策执行（`decision_execution_done`）→ `activation_completed`」，不再要求创建并指派首个任务；以当前代码与 `docs/audit/FULLSTACK-REVIEW-2026-12-20.md` §14 为准。
 
 ---
 
@@ -215,7 +216,7 @@ register_success(t0) ──→ onboarding_*（M2 引导流程上线后补埋）�
 | 阶段 | 目标序列 | 现有覆盖 | 缺失 | 核心转化率 |
 |------|----------|----------|------|------------|
 | Acquisition | landing_view → click_signup → register_submit → register_success | 仅尾步 | 前 3 步全缺 + utm 归因 | 访问→注册成功率 |
-| Activation | register_success → create_task(他派) ≤15min → activation_completed | 首尾事件有 | selfAssigned 字段、activation_completed 幂等标记 | 激活率（H1 同源） |
+| Activation | register_success → decision_execution_done ≤15min → activation_completed | 三步已有 | activation_completed 幂等标记（每工作区一次）；weekly-* 不计入 | 激活率（H1 同源） |
 | Retention | session_start / CORE_EVENTS 按 D_n 分布 | page_view（粗口径） | session_start；严格 WAU 口径 | D1/D7/D30 |
 | Revenue | billing_checkout → subscription_activated → subscription_renewed | 仅 checkout | 3 个 webhook 侧事件 + invoice.paid 监听 | 开通率、续费率 |
 | Referral | invite_member → invite_accepted | 仅发出侧 | invite_accepted + props 增强 + 注册归因 | 邀请接受率、K 因子 |

@@ -1,6 +1,8 @@
 import type { Prisma } from "@prisma/client";
 import { executeAiActionsStrict } from "@/lib/ai/executor";
 import type { AiAction, AiActionResult } from "@/lib/ai/executor";
+import { trackServerEvent } from "@/lib/analytics-server";
+import { trackFirstExecutionActivation } from "@/lib/analytics-activation";
 import {
   claimNextAgentExecution,
   completeAgentExecution,
@@ -28,8 +30,10 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
     // （那会把执行退回 pending，下一次重试会重复建任务/文档/通知）。
     let executed = false;
     let results: AiActionResult[] | null = null;
+    let actionCount = 0;
     try {
       const plan = row.plan as { actions: AiAction[] };
+      actionCount = plan.actions.length;
       // 决策执行以 worker 已认领的 agent_execution 为确认态锚点；
       // 该路径先建决策文档再建任务，不能要求一条尚不存在的 Decision。
       results = await executeAiActionsStrict(row.workspaceId, row.actorId, plan.actions, {
@@ -47,6 +51,18 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
         continue;
       }
       stats.completed++;
+      await trackServerEvent({
+        userId: row.actorId,
+        workspaceId: row.workspaceId,
+        name: "decision_execution_done",
+        props: { executionId: row.id, actionCount },
+      });
+      await trackFirstExecutionActivation({
+        workspaceId: row.workspaceId,
+        userId: row.actorId,
+        executionId: row.id,
+        delegationId: row.delegationId,
+      });
     } catch (error) {
       if (executed) {
         // 业务已提交、终态登记抛错：重试一次条件回写；仍失败则保留 processing，
@@ -58,6 +74,18 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
           } as unknown as Prisma.InputJsonValue);
           if (completed === 1) {
             stats.completed++;
+            await trackServerEvent({
+              userId: row.actorId,
+              workspaceId: row.workspaceId,
+              name: "decision_execution_done",
+              props: { executionId: row.id, actionCount },
+            });
+            await trackFirstExecutionActivation({
+              workspaceId: row.workspaceId,
+              userId: row.actorId,
+              executionId: row.id,
+              delegationId: row.delegationId,
+            });
             continue;
           }
         } catch (retryError) {
@@ -70,7 +98,15 @@ export async function processAgentExecutionBatch(limit = 20): Promise<AgentExecu
       }
       await failAgentExecution(row, error);
       stats.failed++;
-      if (row.attempts + 1 >= AGENT_EXECUTION_MAX_ATTEMPTS) stats.deadLetter++;
+      if (row.attempts + 1 >= AGENT_EXECUTION_MAX_ATTEMPTS) {
+        stats.deadLetter++;
+        await trackServerEvent({
+          userId: row.actorId,
+          workspaceId: row.workspaceId,
+          name: "decision_execution_failed",
+          props: { executionId: row.id, attempts: row.attempts + 1 },
+        });
+      }
     }
   }
   return stats;

@@ -1,8 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
-import { AlertCircle, CheckCircle2, FileText, Loader2, Play, RotateCcw } from "lucide-react";
+import {
+  AlertCircle,
+  CheckCircle2,
+  FileText,
+  Loader2,
+  Play,
+  RotateCcw,
+  Sparkles,
+} from "lucide-react";
 import { api } from "@/lib/api";
 
 type SourceType = "meeting_minutes" | "document";
@@ -112,6 +120,17 @@ export default function AgentExecutionPanel({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [rollbackId, setRollbackId] = useState<string | null>(null);
+  const [exampleMode, setExampleMode] = useState(false);
+  const [exampleReady, setExampleReady] = useState(false);
+  const [exampleBusy, setExampleBusy] = useState(false);
+  const [exampleError, setExampleError] = useState("");
+  const exampleMaterialRef = useRef<MaterialOption | null>(null);
+
+  // 初始 / 手动材料刷新可能晚于「创建示例」返回；始终把刚创建的示例保留在选项首位。
+  const mergeExampleMaterial = useCallback((options: MaterialOption[]) => {
+    const example = exampleMaterialRef.current;
+    return example ? [example, ...options.filter((item) => item.key !== example.key)] : options;
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -151,13 +170,13 @@ export default function AgentExecutionPanel({
           updatedAt: item.updatedAt,
         })),
       ].sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-      setMaterials(options);
+      setMaterials(mergeExampleMaterial(options));
       setMaterialError("");
     } catch {
-      setMaterials([]);
+      setMaterials(mergeExampleMaterial([]));
       setMaterialError(t("sourceLoadFailed"));
     }
-  }, [t, wid]);
+  }, [mergeExampleMaterial, t, wid]);
 
   useEffect(() => {
     if (!showList) return;
@@ -170,6 +189,11 @@ export default function AgentExecutionPanel({
     if (!showCompose) return;
     loadMaterials();
   }, [loadMaterials, showCompose]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("example") === "1") setExampleMode(true);
+  }, []);
 
   function toggleSource(key: string) {
     setSelectedSources((current) => {
@@ -187,6 +211,43 @@ export default function AgentExecutionPanel({
     return source.type === "document"
       ? `/w/${wid}/documents/${source.id}`
       : `/w/${wid}/meeting-minutes/${source.id}`;
+  }
+
+  async function prepareExample() {
+    if (exampleBusy || exampleReady) return;
+    setExampleBusy(true);
+    setExampleError("");
+    try {
+      const created = await api<{ id: string; title: string; updatedAt?: string }>(
+        `/api/v1/workspaces/${encodeURIComponent(wid)}/documents`,
+        {
+          method: "POST",
+          body: JSON.stringify({
+            title: t("exampleDocTitle"),
+            markdown: t("exampleDocMarkdown"),
+          }),
+        },
+      );
+      const material: MaterialOption = {
+        key: `document:${created.id}`,
+        type: "document",
+        id: created.id,
+        title: created.title,
+        updatedAt: created.updatedAt ?? new Date().toISOString(),
+      };
+      exampleMaterialRef.current = material;
+      setMaterials((current) => [
+        material,
+        ...(current ?? []).filter((item) => item.key !== material.key),
+      ]);
+      setSelectedSources([material.key]);
+      setInput(t("exampleInput"));
+      setExampleReady(true);
+    } catch (e) {
+      setExampleError(e instanceof Error ? e.message : t("error"));
+    } finally {
+      setExampleBusy(false);
+    }
   }
 
   async function handleSubmit() {
@@ -209,6 +270,10 @@ export default function AgentExecutionPanel({
       setItems((current) => [created, ...(current ?? []).filter((item) => item.id !== created.id)]);
       setInput("");
       setSelectedSources([]);
+      setExampleMode(false);
+      setExampleReady(false);
+      setExampleError("");
+      if (window.location.search) window.history.replaceState({}, "", window.location.pathname);
     } catch (e) {
       setError(e instanceof Error ? e.message : t("error"));
     } finally {
@@ -278,6 +343,60 @@ export default function AgentExecutionPanel({
           </h1>
           {section === "all" && (
             <p className="mt-1 text-[length:var(--text-sm)] text-[var(--muted)]">{t("subtitle")}</p>
+          )}
+          {exampleMode && (
+            <div
+              data-testid="execution-example-card"
+              className="mt-4 rounded-[var(--radius-md)] border border-dashed border-[var(--accent)] bg-[var(--surface-2)] p-3"
+            >
+              <div className="flex items-start gap-2">
+                <Sparkles
+                  size={16}
+                  className="mt-0.5 shrink-0 text-[var(--accent)]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-[length:var(--text-sm)] font-[weight:var(--weight-medium)]">
+                    {t("exampleTitle")}
+                  </h2>
+                  <p className="mt-1 text-[length:var(--text-sm)] text-[var(--muted)]">
+                    {exampleReady ? t("exampleReady") : t("exampleBody")}
+                  </p>
+                  {!exampleReady && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={exampleBusy}
+                        onClick={prepareExample}
+                        className="inline-flex items-center gap-1.5 rounded-[var(--radius-md)] bg-[var(--accent)] px-3 py-1.5 text-[length:var(--text-sm)] text-[var(--accent-fg)] disabled:opacity-50"
+                      >
+                        {exampleBusy ? (
+                          <Loader2 size={14} className="animate-spin" />
+                        ) : (
+                          <Sparkles size={14} />
+                        )}
+                        {exampleBusy ? t("examplePreparing") : t("exampleCreate")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setExampleMode(false)}
+                        className="text-[length:var(--text-sm)] text-[var(--muted)] hover:text-[var(--fg)]"
+                      >
+                        {t("exampleDismiss")}
+                      </button>
+                    </div>
+                  )}
+                  {exampleError && (
+                    <p
+                      role="alert"
+                      className="mt-2 text-[length:var(--text-sm)] text-[var(--danger-fg)]"
+                    >
+                      {exampleError}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
           )}
           <label className="mt-4 block text-[length:var(--text-sm)] font-[weight:var(--weight-medium)]">
             {t("inputLabel")}

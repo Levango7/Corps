@@ -65,7 +65,7 @@ vi.mock("@/lib/ai/execution/plan", async (importOriginal) => ({
 }));
 
 import { POST } from "@/app/api/v1/ai/execution/route";
-import { EXECUTION_MAX_INPUT_TOKENS } from "@/lib/ai/execution/plan";
+import { EXECUTION_MAX_INPUT_TOKENS, EXECUTION_MAX_OUTPUT_TOKENS } from "@/lib/ai/execution/plan";
 
 function request(body: Record<string, unknown>) {
   return new Request("http://localhost/api/v1/ai/execution", {
@@ -316,6 +316,38 @@ describe("decision execution API", () => {
     const response = await POST(request(body));
     expect(response.status).toBe(429);
     expect(mocks.deleteExecution).toHaveBeenCalledTimes(1);
+  });
+
+  it("reasoning token 不占可见输出预算，计划仍成功且总 usage 全量落库", async () => {
+    mocks.withUsageTracking.mockResolvedValue({
+      plan: {
+        summary: "决策执行",
+        reasoning: "形成文档并分派",
+        actions: [
+          { type: "createDocument", title: "决策文档", markdown: "# 决策" },
+          {
+            type: "createTask",
+            title: "跟进",
+            description: "完成跟进",
+            priority: "high",
+            assigneeId: "member-1",
+          },
+        ],
+      },
+      usage: {
+        inputTokens: 100,
+        outputTokens: EXECUTION_MAX_OUTPUT_TOKENS + 400,
+        textTokens: 900,
+        reasoningTokens: EXECUTION_MAX_OUTPUT_TOKENS - 100,
+      },
+    });
+
+    const response = await POST(request(body));
+    expect(response.status).toBe(200);
+    const data = (await response.json()).data;
+    expect(data.inputTokens).toBe(100);
+    expect(data.outputTokens).toBe(EXECUTION_MAX_OUTPUT_TOKENS + 400);
+    expect(data.plan.actions).toHaveLength(3);
   });
 
   it("计划校验失败时释放占位并返回 422", async () => {

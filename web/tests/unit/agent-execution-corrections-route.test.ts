@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   txRejected: vi.fn(),
   emitWorkspaceEvent: vi.fn(),
   syncTaskToAllCalendars: vi.fn(),
+  track: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/shared", () => ({
@@ -36,6 +37,7 @@ vi.mock("@/lib/workspace-events", () => ({ emitWorkspaceEvent: mocks.emitWorkspa
 vi.mock("@/lib/calendar/sync", () => ({
   syncTaskToAllCalendars: mocks.syncTaskToAllCalendars,
 }));
+vi.mock("@/lib/analytics-server", () => ({ trackServerEvent: mocks.track }));
 
 import { POST } from "@/app/api/v1/ai/execution/[id]/corrections/route";
 
@@ -87,6 +89,7 @@ describe("execution correction API", () => {
     mocks.getUserId.mockResolvedValue("user-1");
     mocks.requirePermission.mockResolvedValue(null);
     mocks.checkRateLimit.mockResolvedValue(null);
+    mocks.track.mockResolvedValue(undefined);
     setRole("owner");
     mocks.findExecution.mockResolvedValue({
       id: executionId,
@@ -165,6 +168,12 @@ describe("execution correction API", () => {
     );
     expect(mocks.emitWorkspaceEvent).toHaveBeenCalled();
     expect(mocks.syncTaskToAllCalendars).toHaveBeenCalledWith(taskId, "user-1");
+    expect(mocks.track).toHaveBeenCalledWith({
+      userId: "user-1",
+      workspaceId: wid,
+      name: "decision_execution_corrected",
+      props: { executionId, taskId, action: "reschedule" },
+    });
   });
 
   it("成员不能改派；owner 改派会创建站内通知并写入姓名快照", async () => {

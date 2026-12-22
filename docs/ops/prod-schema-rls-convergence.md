@@ -3,12 +3,20 @@
 > 适用范围：把 Neon 生产库从 2026-11-13 schema 收敛到当前 main，并重跑幂等 RLS 激活。
 > 性质：**生产 DDL 变更**，需 owner 维护窗口 + 写库凭据。本文是执行清单，不自动执行任何步骤。
 > 依据：`docs/audit/RLS-PRODUCTION-POSTURE-2026-12-06.md` §4.4、`docs/runbook-rls-activation.md`、`docs/runbook-migration-rollback.md`。
+>
+> **2026-12-22 实测更新**：使用提供的生产连接核实并应用了第 76 条迁移
+> （`20261221060000_ai_usage_cost_priced`）：生产 76/76 迁移、无失败；posture
+> 93/93/318、111 表、`enabled_but_policyless=0`，`key_results` 启用+强制 RLS。
+> 迁移前已生成并验证 `F:/Nexus/corps-backups/corps_pre_m76_20261222.dump`。
+> 仍待 `corps_app` 的 GUC 三线与生产 `/api/health`/路由回归；完成前
+> `COMPLIANCE-MAPPING-v0.md` 不升级为「当前全量覆盖」。证据见
+> `docs/audit/PROD-CONVERGENCE-2026-12-22.md` 与审查报告 §19.3。
 
 ## 0. 现状（2026-12-06 只读实测）
 
 | 项 | 生产 | 当前 main |
 |---|---|---|
-| 迁移条数 | 56（最后 `20261028000000_add_decision_reviewed_at`） | 76（最后 `20261205120000_agent_execution_corrections`） |
+| 迁移条数 | 56（最后 `20261028000000_add_decision_reviewed_at`） | 76（最后 `20261221060000_ai_usage_cost_priced`） |
 | 用户表 | 100 | 110 |
 | RLS ENABLE / FORCE | 81 / 81 | 93 / 93 |
 | 策略 | 272 | 318 |

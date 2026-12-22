@@ -6,7 +6,7 @@ import { track } from "@/lib/analytics";
 import { useTranslations } from "next-intl";
 import {
   CheckCircle2,
-  Plus,
+  Sparkles,
   UserPlus,
   X,
   ArrowRight,
@@ -30,11 +30,11 @@ const STORAGE_KEY = "corps_onboarding_completed";
 const TOTAL_STEPS = 4;
 
 /**
- * Onboarding 引导流程（AC-07: 15分钟内完成"创建首个任务并指派"）
+ * Onboarding 引导流程（AC-07: 15 分钟内用示例材料完成第一次委托）
  *
  * 四步引导：
  * 1. 欢迎来到 corps
- * 2. 创建首个任务
+ * 2. 用示例材料委托一次（去助手）
  * 3. 邀请团队成员
  * 4. 完成恭喜
  *
@@ -61,7 +61,7 @@ export default function Onboarding({
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   // 引导漏斗三步（onboarding_start / onboarding_complete / onboarding_skip）此前只在
-  // 白名单里挂着、全仓没有 emit 站点 ⇒ AC-07「15 分钟内完成首个任务」一直不可度量。
+  // 白名单里挂着、全仓没有 emit 站点 ⇒ AC-07「15 分钟内完成第一次委托」一直不可度量。
   // taskCount 会被父组件多次刷新触发本 effect，用 ref 保证「开始」只记一次。
   const startSentRef = useRef(false);
 
@@ -181,8 +181,8 @@ export default function Onboarding({
     );
   }
 
-  // 若用户已创建任务，跳过"创建首个任务"步（step 1 → step 2）
-  const effectiveStep = taskCount > 0 && step === 1 ? 2 : step;
+  // 第 2 步是 AI 委托体验，不再因为工作区已有任务而跳过（已有任务不代表用过主线）。
+  const effectiveStep = step;
 
   interface StepConfig {
     title: string;
@@ -219,14 +219,14 @@ export default function Onboarding({
     {
       title: t("step2.title"),
       subtitle: t("step2.subtitle"),
-      icon: Plus,
+      icon: Sparkles,
       content: (
         <div className="space-y-3">
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step2.desc1")}</p>
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step2.desc2")}</p>
         </div>
       ),
-      action: { label: t("step2.cta"), href: `/w/${wid}/board` },
+      action: { label: t("step2.cta"), href: `/w/${wid}/assistant?example=1` },
       canBack: true,
     },
     {
@@ -257,7 +257,7 @@ export default function Onboarding({
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step4.desc2")}</p>
         </div>
       ),
-      action: { label: t("step4.cta"), href: `/w/${wid}/board` },
+      action: { label: t("step4.cta"), href: `/w/${wid}/assistant` },
       canBack: true,
     },
   ];

@@ -180,4 +180,38 @@ describe("AgentExecutionPanel", () => {
     expect(container.querySelector('[data-status-icon="done"]')).toBeNull();
     expect(screen.getByText(/quota exceeded/)).toBeInTheDocument();
   });
+
+  it("onboarding 示例模式：创建示例文档、选中为来源并预填委托", async () => {
+    window.history.replaceState({}, "", "/w/wid-1/assistant?example=1");
+    mocks.api.mockImplementation(
+      async (path: string, init?: { method?: string; body?: string }) => {
+        if (path.includes("/meeting-minutes")) return { items: [] };
+        if (path.includes("/documents") && init?.method === "POST") {
+          return {
+            id: "sample-doc-1",
+            title: "exampleDocTitle",
+            updatedAt: "2026-12-20T00:00:00.000Z",
+          };
+        }
+        if (path.includes("/documents")) return { items: [] };
+        return { items: [] };
+      },
+    );
+
+    render(<AgentExecutionPanel wid="wid-1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "exampleCreate" }));
+    await waitFor(() => expect(screen.getByLabelText("inputLabel")).toHaveValue("exampleInput"));
+    expect(screen.getByRole("checkbox", { name: "sourceDocument: exampleDocTitle" })).toBeChecked();
+    expect(screen.getByText("exampleReady")).toBeInTheDocument();
+
+    const docPost = mocks.api.mock.calls.find(
+      ([path, init]) =>
+        String(path).includes("/documents") &&
+        (init as { method?: string } | undefined)?.method === "POST",
+    );
+    expect(JSON.parse((docPost?.[1] as { body: string }).body)).toEqual({
+      title: "exampleDocTitle",
+      markdown: "exampleDocMarkdown",
+    });
+  });
 });

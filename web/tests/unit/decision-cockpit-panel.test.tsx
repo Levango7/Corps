@@ -20,7 +20,15 @@ const overview = {
     rolledBack: 0,
     pending: 0,
     weekly: 2,
+    corrected: 1,
+    correctedDone: 1,
+    correctionRate: 50,
+    successRate: 67,
+    rollbackRate: 0,
     truncated: false,
+    followUpAttempts: 2,
+    followUpHits: 1,
+    followUpRate: 50,
   },
   tasks: { tasks: 4, completed: 2, overdue: 1, blocked: 1, unassigned: 1, completionRate: 50 },
   weeks: [
@@ -33,6 +41,9 @@ const overview = {
       blocked: 0,
       unassigned: 0,
       completionRate: 50,
+      followUpAttempts: 1,
+      followUpHits: 0,
+      followUpRate: 0,
     },
     {
       week: "2026-11-30",
@@ -43,6 +54,9 @@ const overview = {
       blocked: 1,
       unassigned: 1,
       completionRate: 50,
+      followUpAttempts: 1,
+      followUpHits: 1,
+      followUpRate: 100,
     },
   ],
   attention: [
@@ -96,6 +110,14 @@ describe("DecisionCockpitPanel", () => {
 
     expect(await screen.findByText("cockpitTitle")).toBeInTheDocument();
     expect(screen.getByText("cockpitCompletion")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'cockpitHealthSummary:{"successRate":67,"rollbackRate":0,"correctedDone":1,"correctionRate":50,"done":2}',
+      ),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('cockpitFollowUpSummary:{"rate":50,"hits":1,"attempts":2}'),
+    ).toBeInTheDocument();
     expect(screen.getAllByText("50%").length).toBeGreaterThan(0);
     expect(screen.getByText("trendTitle")).toBeInTheDocument();
     expect(screen.getByText("attentionTitle")).toBeInTheDocument();
@@ -138,7 +160,15 @@ describe("DecisionCockpitPanel", () => {
         rolledBack: 0,
         pending: 0,
         weekly: 0,
+        corrected: 0,
+        correctedDone: 0,
+        correctionRate: 0,
+        successRate: 0,
+        rollbackRate: 0,
         truncated: false,
+        followUpAttempts: 0,
+        followUpHits: 0,
+        followUpRate: null,
       },
       tasks: { tasks: 0, completed: 0, overdue: 0, blocked: 0, unassigned: 0, completionRate: 0 },
       weeks: overview.weeks.map((week) => ({
@@ -150,6 +180,9 @@ describe("DecisionCockpitPanel", () => {
         blocked: 0,
         unassigned: 0,
         completionRate: 0,
+        followUpAttempts: 0,
+        followUpHits: 0,
+        followUpRate: null,
       })),
       attention: [],
       recent: [],
@@ -158,5 +191,6 @@ describe("DecisionCockpitPanel", () => {
 
     expect(await screen.findByText("attentionEmpty")).toBeInTheDocument();
     expect(screen.getAllByText("cockpitEmpty").length).toBeGreaterThan(0);
+    expect(screen.getByText("cockpitFollowUpEmpty")).toBeInTheDocument();
   });
 });

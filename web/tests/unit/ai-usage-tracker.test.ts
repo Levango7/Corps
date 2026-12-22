@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
  * AI 使用量跟踪与成本估算单元测试（lib/ai/usage-tracker.ts）
  *
  * 覆盖：
- *  - estimateCost：DeepSeek 定价计算（deepseek-chat / deepseek-reasoner / 未知模型回退）
+ *  - estimateCost：DeepSeek 定价计算（deepseek-chat / deepseek-reasoner）；未知模型返回 null
  *  - recordAiUsage：写入 AiUsageLog（totalTokens 求和、cost 估算或显式透传、字段映射）
  *
  * Mock 策略：vi.hoisted 建共享 mock tx，同时替换 @/lib/prisma 与 @/lib/auth
@@ -46,7 +46,7 @@ describe("estimateCost - DeepSeek 定价计算", () => {
     const cost = estimateCost("deepseek-chat", inputTokens, outputTokens);
 
     // Assert：0.14 + 0.28 = 0.42
-    expect(cost).toBeCloseTo(0.42, 10);
+    expect(cost ?? NaN).toBeCloseTo(0.42, 10);
   });
 
   it("deepseek-reasoner：输入 $0.55/1M + 输出 $2.19/1M", () => {
@@ -58,41 +58,37 @@ describe("estimateCost - DeepSeek 定价计算", () => {
     const cost = estimateCost("deepseek-reasoner", inputTokens, outputTokens);
 
     // Assert：0.55 + 2.19 = 2.74
-    expect(cost).toBeCloseTo(2.74, 10);
+    expect(cost ?? NaN).toBeCloseTo(2.74, 10);
   });
 
   it("deepseek-chat 仅输入 token 时只计输入费用", () => {
     const cost = estimateCost("deepseek-chat", 500_000, 0);
-    expect(cost).toBeCloseTo(0.07, 10); // 0.5M * 0.14/1M = 0.07
+    expect(cost ?? NaN).toBeCloseTo(0.07, 10); // 0.5M * 0.14/1M = 0.07
   });
 
   it("deepseek-chat 仅输出 token 时只计输出费用", () => {
     const cost = estimateCost("deepseek-chat", 0, 500_000);
-    expect(cost).toBeCloseTo(0.14, 10); // 0.5M * 0.28/1M = 0.14
+    expect(cost ?? NaN).toBeCloseTo(0.14, 10); // 0.5M * 0.28/1M = 0.14
   });
 
   it("deepseek-reasoner 输入单价高于 deepseek-chat", () => {
     const chatCost = estimateCost("deepseek-chat", 1_000_000, 0);
     const reasonerCost = estimateCost("deepseek-reasoner", 1_000_000, 0);
-    expect(reasonerCost).toBeGreaterThan(chatCost);
+    expect(reasonerCost ?? NaN).toBeGreaterThan(chatCost ?? NaN);
   });
 
   it("deepseek-reasoner 输出单价高于 deepseek-chat", () => {
     const chatCost = estimateCost("deepseek-chat", 0, 1_000_000);
     const reasonerCost = estimateCost("deepseek-reasoner", 0, 1_000_000);
-    expect(reasonerCost).toBeGreaterThan(chatCost);
+    expect(reasonerCost ?? NaN).toBeGreaterThan(chatCost ?? NaN);
   });
 
-  it("未知模型回退到 deepseek-chat 费率（保守低估）", () => {
-    const unknownCost = estimateCost("gpt-4", 1_000_000, 1_000_000);
-    const chatCost = estimateCost("deepseek-chat", 1_000_000, 1_000_000);
-    expect(unknownCost).toBe(chatCost);
+  it("未知模型不回退到 DeepSeek 费率，返回 null（unpriced）", () => {
+    expect(estimateCost("gpt-4", 1_000_000, 1_000_000)).toBeNull();
   });
 
-  it("空字符串模型名也回退到 deepseek-chat 费率", () => {
-    const emptyCost = estimateCost("", 1_000_000, 1_000_000);
-    const chatCost = estimateCost("deepseek-chat", 1_000_000, 1_000_000);
-    expect(emptyCost).toBe(chatCost);
+  it("空字符串模型名返回 null，不按 deepseek-chat 猜测", () => {
+    expect(estimateCost("", 1_000_000, 1_000_000)).toBeNull();
   });
 });
 
@@ -100,7 +96,7 @@ describe("estimateCost - 边界", () => {
   it("零 token 时成本为 0", () => {
     expect(estimateCost("deepseek-chat", 0, 0)).toBe(0);
     expect(estimateCost("deepseek-reasoner", 0, 0)).toBe(0);
-    expect(estimateCost("unknown-model", 0, 0)).toBe(0);
+    expect(estimateCost("unknown-model", 0, 0)).toBeNull();
   });
 
   it("超大 token 数（1B）不溢出且成本线性增长", () => {
@@ -108,7 +104,7 @@ describe("estimateCost - 边界", () => {
     const huge = 1_000_000_000;
     const cost = estimateCost("deepseek-chat", huge, huge);
     // 1000 * 0.14 + 1000 * 0.28 = 420
-    expect(cost).toBeCloseTo(420, 5);
+    expect(cost ?? NaN).toBeCloseTo(420, 5);
     expect(Number.isFinite(cost)).toBe(true);
   });
 
@@ -117,9 +113,9 @@ describe("estimateCost - 边界", () => {
     const inputOnly = estimateCost("deepseek-chat", 2_000_000, 0);
     const outputOnly = estimateCost("deepseek-chat", 0, 2_000_000);
     // input 2M * 0.14 = 0.28; output 2M * 0.28 = 0.56
-    expect(inputOnly).toBeCloseTo(0.28, 10);
-    expect(outputOnly).toBeCloseTo(0.56, 10);
-    expect(outputOnly).toBeGreaterThan(inputOnly);
+    expect(inputOnly ?? NaN).toBeCloseTo(0.28, 10);
+    expect(outputOnly ?? NaN).toBeCloseTo(0.56, 10);
+    expect(outputOnly ?? NaN).toBeGreaterThan(inputOnly ?? NaN);
   });
 });
 
@@ -198,6 +194,7 @@ describe("recordAiUsage - 记录 AI 调用使用量", () => {
     // Assert：估算成本 = 0.14 + 0.28 = 0.42
     const arg = vi.mocked(prisma.aiUsageLog.create).mock.calls[0][0];
     expect(arg.data.cost).toBeCloseTo(0.42, 10);
+    expect(arg.data.costPriced).toBe(true);
   });
 
   it("显式传 cost 时透传不估算", async () => {
@@ -220,6 +217,7 @@ describe("recordAiUsage - 记录 AI 调用使用量", () => {
     // Assert
     const arg = vi.mocked(prisma.aiUsageLog.create).mock.calls[0][0];
     expect(arg.data.cost).toBe(0.99);
+    expect(arg.data.costPriced).toBe(true);
   });
 
   it("写入字段完整映射（workspaceId/userId/capability/model/tokens/duration/success）", async () => {
@@ -248,12 +246,13 @@ describe("recordAiUsage - 记录 AI 调用使用量", () => {
       inputTokens: 200,
       outputTokens: 300,
       totalTokens: 500,
+      costPriced: true,
       durationMs: 8000,
       success: false,
     });
   });
 
-  it("未知模型 cost 回退到 deepseek-chat 费率", async () => {
+  it("未知模型记为 unpriced：cost=0 且 costPriced=false", async () => {
     // Arrange
     vi.mocked(prisma.aiUsageLog.create).mockResolvedValue({} as never);
 
@@ -269,9 +268,11 @@ describe("recordAiUsage - 记录 AI 调用使用量", () => {
       success: true,
     });
 
-    // Assert：回退到 deepseek-chat input 0.14/1M
+    // Assert：不得按 deepseek-chat input 0.14/1M 估值
     const arg = vi.mocked(prisma.aiUsageLog.create).mock.calls[0][0];
-    expect(arg.data.cost).toBeCloseTo(0.14, 10);
+    expect(arg.data.cost).toBe(0);
+    expect(arg.data.costPriced).toBe(false);
+    expect(arg.data.totalTokens).toBe(1_000_000);
   });
 });
 

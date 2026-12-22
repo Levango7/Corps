@@ -216,12 +216,12 @@ async function renderPage() {
 }
 
 describe("页面骨架渲染", () => {
-  it("H1 文案「让讨论结论自动落位成任务」", async () => {
+  it("H1 文案「把一次委托，变成可执行的决策」", async () => {
     // Act
     await renderPage();
     // Assert
     expect(
-      screen.getByRole("heading", { level: 1, name: "让讨论结论自动落位成任务" }),
+      screen.getByRole("heading", { level: 1, name: "把一次委托，变成可执行的决策" }),
     ).toBeInTheDocument();
   });
 

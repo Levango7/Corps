@@ -278,6 +278,7 @@ export const API_MESSAGES = {
   funnelRegisterSubmit: { zh: "提交注册", en: "Sign-up submit" },
   funnelRegisterSuccess: { zh: "注册成功", en: "Sign-up success" },
   funnelCreateTask: { zh: "创建任务", en: "Task created" },
+  funnelDecisionExecutionDone: { zh: "首次决策执行完成", en: "First decision execution done" },
   funnelActivationCompleted: { zh: "激活完成", en: "Activation completed" },
 
   /* ── 标签 ── */

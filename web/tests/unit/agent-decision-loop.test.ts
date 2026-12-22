@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   findMembers: vi.fn(),
   findMember: vi.fn(),
   loadFollowUp: vi.fn(),
+  loadFollowUpDetails: vi.fn(),
 }));
 
 vi.mock("@/lib/auth", () => ({
@@ -37,6 +38,7 @@ vi.mock("@/lib/ai/execution/plan", async (importOriginal) => ({
 vi.mock("@/lib/ai/execution/follow-up", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/ai/execution/follow-up")>()),
   loadWeeklyFollowUp: mocks.loadFollowUp,
+  loadWeeklyFollowUpDetails: mocks.loadFollowUpDetails,
 }));
 
 import {
@@ -49,6 +51,7 @@ import {
   WEEKLY_DECISION_INPUT,
   weeklyDelegationId,
 } from "@/lib/ai/execution/decision-loop";
+import { EXECUTION_MAX_OUTPUT_TOKENS } from "@/lib/ai/execution/plan";
 
 const now = new Date("2026-12-01T02:00:00.000Z");
 const tx = {
@@ -106,6 +109,11 @@ function setupBaseMocks() {
   mocks.findMembers.mockResolvedValue([{ userId: "member-1" }]);
   mocks.findMember.mockResolvedValue({ role: "member" });
   mocks.loadFollowUp.mockResolvedValue("## 上次决策回访（系统生成）\n\n- 回访测试：上周任务 1 个");
+  mocks.loadFollowUpDetails.mockResolvedValue({
+    markdown: "## 上次决策回访（系统生成）\n\n- 回访测试：上周任务 1 个",
+    week: "weekly-2026-11-23",
+    hit: true,
+  });
 }
 
 describe("weekly decision loop service", () => {
@@ -159,7 +167,7 @@ describe("weekly decision loop service", () => {
 
     const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
 
-    expect(mocks.loadFollowUp).toHaveBeenCalledWith("wid-1", "user-1", "member", now);
+    expect(mocks.loadFollowUpDetails).toHaveBeenCalledWith("wid-1", "user-1", "member", now);
     expect(mocks.suggest).toHaveBeenCalledWith("wid-1", "user-1", WEEKLY_DECISION_INPUT, {
       mode: "execution",
       followUpMarkdown: expect.stringContaining("## 上次决策回访"),
@@ -192,11 +200,39 @@ describe("weekly decision loop service", () => {
       sources: [],
     });
     expect(update.data.plan.actions).toHaveLength(3);
+    expect(update.data.plan).toMatchObject({
+      followUpWeek: "weekly-2026-11-23",
+      followUpHit: true,
+    });
     const documentAction = update.data.plan.actions.find(
       (action: { type: string }) => action.type === "createDocument",
     );
     expect(documentAction.markdown).toContain("## 上次决策回访（系统生成）");
     expect(result).toEqual(finalRow);
+  });
+
+  it("reasoning token 不占可见输出预算，周决策仍可落库且全量 usage 保留", async () => {
+    const finalRow = { id: "execution-1", status: "pending", actorId: "user-1" };
+    mocks.findExecution.mockResolvedValue(finalRow);
+    mocks.suggest.mockResolvedValue({
+      plan,
+      usage: {
+        inputTokens: 120,
+        outputTokens: EXECUTION_MAX_OUTPUT_TOKENS + 600,
+        textTokens: 800,
+        reasoningTokens: EXECUTION_MAX_OUTPUT_TOKENS - 200,
+      },
+    });
+
+    const result = await createWeeklyDecisionExecution("wid-1", "user-1", now);
+
+    expect(result).toEqual(finalRow);
+    const update = mocks.updateExecution.mock.calls[0]![0];
+    expect(update.data).toMatchObject({
+      inputTokens: 120,
+      outputTokens: EXECUTION_MAX_OUTPUT_TOKENS + 600,
+      status: "pending",
+    });
   });
 
   it("多份文档时剥离所有伪造回访段，只给第一份追加系统段", async () => {
@@ -244,6 +280,28 @@ describe("weekly decision loop service", () => {
     expect(documents[1]!.markdown).not.toContain("伪造 B");
     expect(documents[1]!.markdown).toContain("## 真实安排");
     expect(documents[1]!.markdown).toContain("- 保留我");
+  });
+
+  it("回访标记只取服务端 loader 事实，覆盖模型返回中的同名字段", async () => {
+    mocks.loadFollowUpDetails.mockResolvedValue({
+      markdown: "## 上次决策回访（系统生成）\n\n- 上周无决策记录。",
+      week: "weekly-2026-11-23",
+      hit: false,
+    });
+    mocks.suggest.mockResolvedValue({
+      plan: {
+        ...plan,
+        followUpWeek: "weekly-2026-11-23",
+        followUpHit: true,
+      },
+      usage: { inputTokens: 120, outputTokens: 60 },
+    });
+    mocks.findExecution.mockResolvedValue({ id: "execution-1", status: "pending" });
+
+    await createWeeklyDecisionExecution("wid-1", "user-1", now);
+
+    const written = mocks.updateExecution.mock.calls[0]![0].data.plan;
+    expect(written).toMatchObject({ followUpWeek: "weekly-2026-11-23", followUpHit: false });
   });
 
   it("同一周同一发起人重放直接返回原记录，不再调用模型", async () => {

@@ -4,6 +4,103 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **模型 JSON 格式失败不再直接变成用户可感知错误**：`suggestOrchestrationWithUsage`
+  在严格解析/schema 校验失败后先尝试保守修复（`repairJsonText`：说明文字包裹、悬空 `""` 成员、
+  尾逗号；修复后仍过 `normalizePlan`），修不了再带错误反馈重试同一模型 **一次**；两次 usage
+  合并计量（`sumExecutionTokenUsage`），并修复首次解析失败漏记 usage 的问题。评测器同步
+  采用同一保守修复。新增 7 例 orchestrator 单测；7 个相关测试文件 147/147 通过。用修复后的
+  评测器重放 2026-12-22 的 36 条 live 原始输出：**36/36 accepted**（无新模型调用）。
+- **决策执行输出预算不再把 reasoning tokens 算给用户**：此前 `EXECUTION_MAX_OUTPUT_TOKENS`
+  直接比较 AI SDK 的 `outputTokens`，reasoning 模型合法但较长的思考会让用户等待结束后被 429
+  拒绝。现在新增 `executionAnswerTokens`，优先用 `outputTokenDetails.textTokens`（否则
+  `outputTokens - reasoningTokens`，无明细时保守回退 `outputTokens`），2000 预算只看可见答案；
+  输入预算、总 usage 记账/配额及落库总量不变。orchestrator 透出拆分，execution route、
+  weekly decision loop 与评测器统一使用。补评测器 / 路由 / 周决策 / usage 提取单测；
+  5 个相关测试文件 121/121 通过。已保存的 36 条 live 输出重放 **35/36 accepted（97.2%）**；
+  再加固「禁止解释句裸写 [S#]」提示词后，2026-12-22 新 live 全量 **35/36 accepted**，
+  唯一失败为 injection-02 的 invalid_json（模型多写空串）。
+- **决策执行回滚的「产物仍保持原样」校验补齐**：此前 `rollbackAgentExecution` 只比对文档的
+  title/markdown、任务的 title/非 done、通知是否存在，D3 改派 / 改期后的任务或已发布 /
+  分享的文档仍会被整笔删除。现预检与 `deleteMany` 都带完整的 pristine 条件（任务的状态 /
+  优先级 / 负责人 / 截止 / 描述 / 创建者等，文档的作者 / 发布 / 分享 / 可见性 / 版本等，
+  通知的接收者 / 正文），删除条件不匹配时 409 并回滚整个事务；仍按原执行 actor 校验
+  产物归属，owner/admin 代撤销不会把「当前操作人」当作创建者。补 5 个单元用例。
+- **决策执行重放不再重复创建产物（动作级幂等）**：worker 终态回写失败、租约过期后被重新认领时，
+  本会再次执行整个 plan。现在 execution 绑定下按 `(executionId, actionIndex, type)` 派生确定性 UUID：
+  文档 / 任务重放先查已有产物并复用；通知用 `createMany({ skipDuplicates: true })` 幂等。
+  新增真库集成用例覆盖「两次重放仍各 1 条」，以及改期后回滚 409 / 恢复后回滚成功。
+- **`[S#]` 引文不再只验编号**：通用委托要求每个来源编号后紧跟对应材料的原文摘录
+  （`[S#]「原文摘录」`，也接受 `“…”` / `"…"` / 反引号与可选冒号），服务端做 NFKC / 大小写 /
+  空白 / 零宽字符 / 引号归一化后校验摘录是对应材料实际送入模型片段的连续子串（≥8 字符）。
+  缺摘录、过短、张冠李戴或编造改写都 422。仍不证明语义支持；周运营决策不绑定材料，不适用该规则。
+- **owner/admin 代撤销不再被通知 RLS 误杀**：`rollbackAgentExecution` 新增 `allowProxy`，路由在
+  owner/admin + 文档/任务 delete 权限校验通过后传入；该路径清空 `app.user_id`（仍钉住 workspaceId），
+  未声明 allowProxy 的代撤销访问任何产物前 403。补真库加固模式测试（NOBYPASSRLS 应用角色）。
+
+### Added
+
+- **决策执行 stub-provider E2E（真库）**：新增
+  `web/tests/integration/agent-execution-stub-provider.test.ts`。本地 OpenAI 兼容 HTTP 桩
+  返回固定 JSON 计划，不经外网/真实模型；真实 route 校验 → usage 跟踪 → claim/finalize →
+  worker 认领 → executor 落文档/两条任务/通知 → corrections 路由改派 → 回滚 409（已改派）
+  → 第二次未改派执行回滚成功。临时 Postgres 16 应用全部 76 条迁移后 **1/1 通过**；
+  tsc/ESLint/Prettier 通过。缺口与生产核对见审查报告 §19。
+- **AI 决策执行的楔子事件**：新增并登记白名单 `decision_execution_done` /
+  `decision_execution_failed`（仅进入 `dead_letter` 的终态）/ `decision_execution_corrected` /
+  `decision_execution_rolled_back`。worker 终态、纠偏、回滚成功提交后发服务端事件
+  （`trackServerEvent`，失败不阻塞主流程）；白名单数量 43→47，补对应契约与路由单测。
+- **决策驾驶舱健康指标**：`/api/v1/ai/execution/overview` 的 totals 增加终态执行成功率、回滚率、
+  有效人工纠偏执行数（`corrected`），驾驶舱在状态摘要下展示；zh / en 文案与单测同步。
+- **完整 worker 终态失败恢复真库用例**：注入 `completeAgentExecution` 连续两次失败，验证执行行留在
+  `processing`、租约过期后真实 claim 重新认领并重放、最终 `done` 且文档 / 任务 / 通知仍各 1 条。
+- **Onboarding 的示例材料委托入口**：step2 改为「用示例材料委托一次」，跳转
+  `/w/{wid}/assistant?example=1`；助手页可创建示例文档、自动选中来源并预填委托（中英双语）。
+- **`analytics/overview` 接入决策执行事件**：新增 `execution` 汇总（done / failed / corrected /
+  rolledBack、终态成功率、回滚率），分析页展示四项计数并提示事件截断；新增纯函数单测。
+- **首次价值时间与人工纠偏率上屏**：`analytics/overview` 新增 `firstValue`（窗口内注册且完成首条
+  决策执行的用户，`register_success → 首条 decision_execution_done` 的中位 / P90 分钟数与样本数）；
+  决策驾驶舱 totals 新增 `correctedDone` / `correctionRate`（有纠偏的 done 执行 / done 执行）。
+  分析页与驾驶舱摘要同步展示，补单测。
+- **周回访覆盖率**：`loadWeeklyFollowUpDetails` 返回服务端回访事实，周决策把 `followUpWeek` /
+  `followUpHit` 随 plan 落库（覆盖模型同名字段）；驾驶舱总览 totals 与 weeks 新增
+  `followUpAttempts` / `followUpHits` / `followUpRate`（0–100 整数，无样本为 null），面板展示
+  覆盖率与分子分母，中英文文案同步。口径：窗口内带服务端标记的周决策为分母；真正读到上一周
+  执行（含失败 / 撤销 / 在途）为分子；旧记录、`planning` 占位、普通委托不计。
+- **未知模型成本不再回退估值（unpriced）**：`estimateCost` 对未命中定价表的模型返回
+  `null`，`recordAiUsage` 落库 `costPriced=false`、`cost=0`（token 照常计）；新增迁移
+  `20261221060000_ai_usage_cost_priced`（旧未知模型行同步置为 unpriced）。用量
+  stats / dashboard 的成本只汇总已定价行，新增 `unpricedCalls` / `unpricedTokens`
+  并在看板显示；中英文文案与 OpenAPI 同步。配额仍按 Token / 次数计，不受影响。
+- **决策执行 36 条金标评测集**：新增 `web/eval/decision-execution/cases.ts`（9 类场景，
+  含 prompt injection / 无材料 / 超预算 / 跨租户 / 空结果 / 私密复制 / 回访）与确定性评分器
+  `web/lib/ai/execution/eval.ts`；离线 runner 默认不需要 key（36/36 accepted），live 模式需
+  `--live`、`EVAL_LIVE=1` 与模型 key，也可用 `EVAL_API_*` 接 OpenAI 兼容路由。单测 44/44。
+  已用当前 Session 的 tokenrouter 模型（deepseek-v4.1-flash-1214-free）跑 live 评测：
+  初跑 **27/36 accepted（75%）**；加严提示词的裸 `[S#]` 禁令与输出预算提示后，全量复跑
+  **33/36 accepted（91.7%）**；排除 reasoning 后对保存输出重放 35/36；12-22 新全量 35/36；
+  JSON 修复/重试后重放 **36/36**。
+  失败诊断：文档裸引用 `[S#]`；runner 支持 `--ids=` / `--out=` 记录原始输出与 usage；
+  契约口径，无语义评测。
+- **工作区首页的第一入口是委托**：仪表盘 Widget 之前新增「把一次委托，变成可执行的决策」入口卡，
+  提供「发起委托」和「用示例材料试一次」两个链接；中英文文案同步。
+
+### Changed
+
+- **产品口径统一到 AI 原生决策执行**：新增 `docs/design/POSITIONING-2026-12.md`，README 与
+  landing 中英文文案改掉「AI 只是辅助 / 所有建议需确认 / 先批准再执行」的过期描述，
+  三份旧定位文档页首标注历史口径。对应全链路审查见
+  `docs/audit/FULLSTACK-REVIEW-2026-12-20.md`。
+- **定价页文案统一到决策执行主线**：pricing metadata / hero / 首栏功能文案（zh / en 与
+  `FEATURE_COLUMNS[0]`）从「讨论结论自动落位」改为「把一次委托，变成可执行的决策」；不动价格与套餐。
+- **Onboarding 文案与步骤对齐决策执行**：中英文 step1 / step2 / step4 从「创建首个任务」
+  改为示例委托与查看执行台账；工作区已有任务不再跳过 step2。
+- **激活口径改为首条决策执行完成**：移除 tasks 路由的「首个他派任务 → activation_completed」；
+  worker 在 `decision_execution_done` 后、若为工作区首条 done 且发起人注册 15 分钟内，写入一次
+  `activation_completed`（排除 `weekly-*`）。激活漏斗中段改为 `decision_execution_done`，
+  `CORE_EVENTS` 收入该事件，中英文漏斗文案与 e2e 断言同步；新增 activation 单测与真库断言。
+
 ## [0.10.1] - 2026-12-11
 
 ### Fixed

@@ -22,6 +22,7 @@ import {
   type ExecutionSourceRef,
 } from "@/lib/ai/execution/sources";
 import { buildDecisionExecutionSystemPrompt } from "@/lib/ai/prompts/orchestration";
+import { EXECUTION_MAX_OUTPUT_TOKENS } from "@/lib/ai/execution/plan";
 
 const updatedAt = new Date("2026-11-30T08:00:00.000Z");
 
@@ -208,17 +209,58 @@ describe("decision execution sources", () => {
 
   it("无材料时提示词禁止伪造 S 引用，有材料时才要求引用", () => {
     expect(buildDecisionExecutionSystemPrompt(false)).toContain("不得写 [S#]");
-    expect(buildDecisionExecutionSystemPrompt(true)).toContain("必须使用 [S1]");
+    expect(buildDecisionExecutionSystemPrompt(true)).toContain("[S1]「原文摘录」");
   });
 
-  it("绑定材料时决策文档必须引用合法来源编号", () => {
-    expect(() => assertSourceCitations("# 决策\n无引用", 1)).toThrow("must cite bound materials");
-    expect(() => assertSourceCitations("# 决策 [S2]", 1)).toThrow("unbound material");
-    expect(() => assertSourceCitations("# 决策 [S1]", 1)).not.toThrow();
-    expect(() => assertSourceCitations("纯文本委托", 0)).not.toThrow();
-    expect(() => assertSourceCitations("伪造 [S1]", 0)).toThrow("without bound materials");
+  it("提示词明确禁止裸 [S#]、无材料时任何字段都禁 [S#]，并告知输出预算", () => {
+    const withSources = buildDecisionExecutionSystemPrompt(true);
+    expect(withSources).toContain("只在正文里单独写 [S1]");
+    expect(withSources).toContain("重新写 [S1]「同一段原文摘录」");
+    expect(withSources).toContain("不要在解释、风险或说明句里单独写“材料 [S1]”或“依据 [S2]”");
+    expect(withSources).toContain(`${EXECUTION_MAX_OUTPUT_TOKENS} output tokens`);
+    expect(withSources).toContain("可见答案（不含 reasoning）");
+
+    const withoutSources = buildDecisionExecutionSystemPrompt(false);
+    expect(withoutSources).toContain("包括 summary、reasoning、文档、任务与通知中的任何位置");
+  });
+
+  it("绑定材料时每个 [S#] 后必须紧跟对应材料的原文摘录", () => {
+    const sources = ["项目延期两周，原因是支付联调阻塞。"];
+    expect(() => assertSourceCitations("# 决策\n无引用", sources)).toThrow(
+      "must cite bound materials",
+    );
+    expect(() => assertSourceCitations("# 决策 [S2]「项目延期两周，原因」", sources)).toThrow(
+      "unbound material",
+    );
+    expect(() => assertSourceCitations("# 决策 [S1]", sources)).toThrow("verbatim quote");
+    expect(() => assertSourceCitations("# 决策 [S1]「不是原文而是编造的内容」", sources)).toThrow(
+      "does not appear",
+    );
+    expect(() => assertSourceCitations("# 决策 [S1]「项目延期」", sources)).toThrow("too short");
+    expect(() => assertSourceCitations("# 决策 [S1]「项目延期两周，原因」", sources)).not.toThrow();
+    expect(() =>
+      assertSourceCitations("# 决策 [S1]： “项目延期两周，原因是支付联调阻塞”", sources),
+    ).not.toThrow();
+    expect(() => assertSourceCitations("纯文本委托", [])).not.toThrow();
+    expect(() => assertSourceCitations("伪造 [S1]", [])).toThrow("without bound materials");
     expect(() => assertCitationRange("任务 [S99]", 1)).toThrow("unbound material");
     expect(() => assertCitationRange("任务 [S1]", 1)).not.toThrow();
+  });
+
+  it("引文校验做空白 / 大小写 / NFKC 归一化，并拒绝跨来源张冠李戴", () => {
+    const sources = ["项目延期\n两周，原因是支付联调阻塞。", "Revenue grew １２％ year over year."];
+    expect(() =>
+      assertSourceCitations("# 决策 [S1]「项目延期 两周，原因」", sources),
+    ).not.toThrow();
+    expect(() =>
+      assertSourceCitations('# 决策 [S2] "revenue grew 12% year"', sources),
+    ).not.toThrow();
+    expect(() => assertSourceCitations("# 决策 [S2]「项目延期两周，原因」", sources)).toThrow(
+      "does not appear",
+    );
+    expect(() =>
+      assertSourceCitations("# 决策 [S1]「项目延期\n两周，原因」", sources),
+    ).not.toThrow();
   });
 
   it("模型伪造的系统依据段会被剥离，不污染服务端追加段", () => {

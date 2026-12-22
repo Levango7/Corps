@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   complete: vi.fn(),
   fail: vi.fn(),
   execute: vi.fn(),
+  track: vi.fn(),
+  activate: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/execution/store", () => ({
@@ -14,11 +16,16 @@ vi.mock("@/lib/ai/execution/store", () => ({
   AGENT_EXECUTION_MAX_ATTEMPTS: 5,
 }));
 vi.mock("@/lib/ai/executor", () => ({ executeAiActionsStrict: mocks.execute }));
+vi.mock("@/lib/analytics-server", () => ({ trackServerEvent: mocks.track }));
+vi.mock("@/lib/analytics-activation", () => ({
+  trackFirstExecutionActivation: mocks.activate,
+}));
 
 import { processAgentExecutionBatch } from "@/lib/ai/execution/worker";
 
 const row = {
   id: "execution-1",
+  delegationId: "delegation-1",
   workspaceId: "wid-1",
   actorId: "user-1",
   status: "processing",
@@ -34,6 +41,8 @@ describe("decision execution worker", () => {
     mocks.complete.mockResolvedValue(1);
     mocks.fail.mockResolvedValue(1);
     mocks.execute.mockResolvedValue([{ success: true, result: { id: "task-1" } }]);
+    mocks.track.mockResolvedValue(undefined);
+    mocks.activate.mockResolvedValue(false);
   });
 
   it("原子执行成功后保存真实结果并终态完成", async () => {
@@ -49,6 +58,18 @@ describe("decision execution worker", () => {
       expect.objectContaining({ actions: expect.any(Array) }),
     );
     expect(stats).toEqual({ claimed: 1, completed: 1, failed: 0, deadLetter: 0 });
+    expect(mocks.track).toHaveBeenCalledWith({
+      userId: "user-1",
+      workspaceId: "wid-1",
+      name: "decision_execution_done",
+      props: { executionId: "execution-1", actionCount: 1 },
+    });
+    expect(mocks.activate).toHaveBeenCalledWith({
+      workspaceId: "wid-1",
+      userId: "user-1",
+      executionId: "execution-1",
+      delegationId: "delegation-1",
+    });
   });
 
   it("执行器抛错进入退避，第 5 次连续失败进入 dead letter", async () => {
@@ -61,6 +82,12 @@ describe("decision execution worker", () => {
     );
     expect(stats).toEqual({ claimed: 1, completed: 0, failed: 1, deadLetter: 1 });
     expect(mocks.complete).not.toHaveBeenCalled();
+    expect(mocks.track).toHaveBeenCalledWith({
+      userId: "user-1",
+      workspaceId: "wid-1",
+      name: "decision_execution_failed",
+      props: { executionId: "execution-1", attempts: 5 },
+    });
   });
 
   it("终态条件更新落败（租约被接管）不调用 fail，避免重复执行", async () => {

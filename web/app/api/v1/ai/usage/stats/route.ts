@@ -1,6 +1,8 @@
 // GET /api/v1/ai/usage/stats — AI 使用统计（按时间范围/能力维度聚合）
 // 查询参数：workspaceId（必填）、capability（可选）、startDate（可选）、endDate（可选）
-// 返回：{ totalCalls, totalTokens, totalCost, avgDurationMs, byCapability: [{ capability, calls, tokens, cost }] }
+// 返回：{ totalCalls, totalTokens, totalCost, unpricedCalls, unpricedTokens, avgDurationMs,
+//   byCapability: [{ capability, calls, tokens, cost, unpricedCalls, unpricedTokens }] }
+// totalCost 只汇总已定价模型；未定价模型的调用 / Token 单独列出，不计成本。
 
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -10,6 +12,7 @@ import { apiMsg } from "@/lib/api-messages";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { withRed } from "@/lib/red-metrics";
+import { summarizeUsageByCapability, summarizeUsageRows } from "@/lib/ai/usage-rollup";
 
 const querySchema = z.object({
   workspaceId: z.string().uuid(),
@@ -77,39 +80,55 @@ async function getAiUsageStats(req: NextRequest) {
     }
 
     // 并行查询：聚合统计 + 按能力分组（GUC 事务：ai_usage_logs 为 FORCE RLS 表）
-    const [aggregate, byCapabilityRaw] = await runWithWorkspace(
+    const [totalsRaw, byCapabilityRaw, durationAggregate] = await runWithWorkspace(
       parsed.workspaceId,
       (tx) =>
         Promise.all([
-          tx.aiUsageLog.aggregate({
+          tx.aiUsageLog.groupBy({
+            by: ["costPriced"],
             where,
             _sum: { totalTokens: true, cost: true },
-            _avg: { durationMs: true },
             _count: true,
           }),
           tx.aiUsageLog.groupBy({
-            by: ["capability"],
+            by: ["capability", "costPriced"],
             where,
             _sum: { totalTokens: true, cost: true },
             _count: true,
-            orderBy: { _count: { capability: "desc" } },
+          }),
+          tx.aiUsageLog.aggregate({
+            where,
+            _avg: { durationMs: true },
           }),
         ]),
       userId,
     );
 
-    const byCapability = byCapabilityRaw.map((row) => ({
-      capability: row.capability,
-      calls: row._count,
-      tokens: row._sum.totalTokens ?? 0,
-      cost: row._sum.cost ?? 0,
-    }));
+    const totals = summarizeUsageRows(
+      totalsRaw.map((row) => ({
+        costPriced: row.costPriced,
+        calls: row._count,
+        tokens: row._sum.totalTokens ?? 0,
+        cost: row._sum.cost ?? 0,
+      })),
+    );
+    const byCapability = summarizeUsageByCapability(
+      byCapabilityRaw.map((row) => ({
+        capability: row.capability,
+        costPriced: row.costPriced,
+        calls: row._count,
+        tokens: row._sum.totalTokens ?? 0,
+        cost: row._sum.cost ?? 0,
+      })),
+    );
 
     const result = {
-      totalCalls: aggregate._count,
-      totalTokens: aggregate._sum.totalTokens ?? 0,
-      totalCost: aggregate._sum.cost ?? 0,
-      avgDurationMs: aggregate._avg.durationMs ?? 0,
+      totalCalls: totals.calls,
+      totalTokens: totals.tokens,
+      totalCost: totals.cost,
+      unpricedCalls: totals.unpricedCalls,
+      unpricedTokens: totals.unpricedTokens,
+      avgDurationMs: durationAggregate._avg.durationMs ?? 0,
       byCapability,
     };
 
