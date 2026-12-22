@@ -51,15 +51,35 @@ interface LogShape {
   outputTokens: number;
   totalTokens: number;
   cost: number;
+  costPriced: boolean;
   durationMs: number;
   success: boolean;
   createdAt: string;
 }
 
 interface DashShape {
-  today: { calls: number; tokens: number; cost: number };
-  month: { calls: number; tokens: number; cost: number };
-  topCapabilities: Array<{ capability: string; calls: number; tokens: number; cost: number }>;
+  today: {
+    calls: number;
+    tokens: number;
+    cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
+  };
+  month: {
+    calls: number;
+    tokens: number;
+    cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
+  };
+  topCapabilities: Array<{
+    capability: string;
+    calls: number;
+    tokens: number;
+    cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
+  }>;
   recentLogs: LogShape[];
   limit: {
     dailyTokenLimit: number | null;
@@ -79,6 +99,7 @@ function makeLog(overrides: Partial<LogShape> = {}): LogShape {
     outputTokens: 55,
     totalTokens: 65,
     cost: 0.01,
+    costPriced: true,
     durationMs: 250,
     success: true,
     createdAt: new Date().toISOString(),
@@ -88,8 +109,20 @@ function makeLog(overrides: Partial<LogShape> = {}): LogShape {
 
 function baseDashboard(overrides: Partial<DashShape> = {}): DashShape {
   return {
-    today: { calls: 12, tokens: 1500, cost: 2.5 },
-    month: { calls: 320, tokens: 3_400_000, cost: 12.34 },
+    today: {
+      calls: 12,
+      tokens: 1500,
+      cost: 2.5,
+      unpricedCalls: 0,
+      unpricedTokens: 0,
+    },
+    month: {
+      calls: 320,
+      tokens: 3_400_000,
+      cost: 12.34,
+      unpricedCalls: 0,
+      unpricedTokens: 0,
+    },
     topCapabilities: [],
     recentLogs: [],
     limit: null,
@@ -156,7 +189,16 @@ describe("UsageDashboard", () => {
   it("Top 能力区块：能力名/调用次数/Token/成本（cost<1 走四位小数）", async () => {
     mocks.api.mockResolvedValueOnce(
       baseDashboard({
-        topCapabilities: [{ capability: "task_breakdown", calls: 5, tokens: 800, cost: 0.5 }],
+        topCapabilities: [
+          {
+            capability: "task_breakdown",
+            calls: 5,
+            tokens: 800,
+            cost: 0.5,
+            unpricedCalls: 0,
+            unpricedTokens: 0,
+          },
+        ],
       }),
     );
     render(<UsageDashboard wid={WID} />);
@@ -165,6 +207,51 @@ describe("UsageDashboard", () => {
     expect(screen.getByText("task_breakdown")).toBeInTheDocument();
     expect(screen.getByText("5 ai.usage:calls")).toBeInTheDocument();
     expect(screen.getByText("800")).toBeInTheDocument();
+    expect(screen.getByText("$0.5000")).toBeInTheDocument();
+  });
+
+  it("未定价用量单独显示调用数与 Token，并说明成本不含未定价模型", async () => {
+    const base = baseDashboard();
+    mocks.api.mockResolvedValueOnce(
+      baseDashboard({
+        today: { ...base.today, unpricedCalls: 2, unpricedTokens: 300 },
+        month: { ...base.month, unpricedCalls: 3, unpricedTokens: 450 },
+      }),
+    );
+    render(<UsageDashboard wid={WID} />);
+    await screen.findByRole("heading", { name: "ai.usage:dashboard" });
+
+    expect(
+      screen.getByText('ai.usage:unpricedSummary:{"calls":2,"tokens":"300"}'),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText('ai.usage:unpricedSummary:{"calls":3,"tokens":"450"}'),
+    ).toBeInTheDocument();
+    expect(screen.getByText("ai.usage:unpricedHint")).toBeInTheDocument();
+    expect(screen.getByText("$2.50")).toBeInTheDocument();
+  });
+
+  it("热门能力有未定价调用时显示次数；最近日志的未定价行带标记", async () => {
+    mocks.api.mockResolvedValueOnce(
+      baseDashboard({
+        topCapabilities: [
+          {
+            capability: "task_breakdown",
+            calls: 5,
+            tokens: 800,
+            cost: 0.5,
+            unpricedCalls: 2,
+            unpricedTokens: 300,
+          },
+        ],
+        recentLogs: [makeLog({ costPriced: false, model: "glm-4" })],
+      }),
+    );
+    render(<UsageDashboard wid={WID} />);
+    await screen.findByRole("heading", { name: "ai.usage:dashboard" });
+
+    expect(screen.getByText('ai.usage:unpricedCapability:{"calls":2}')).toBeInTheDocument();
+    expect(screen.getByText("ai.usage:unpricedLog")).toBeInTheDocument();
     expect(screen.getByText("$0.5000")).toBeInTheDocument();
   });
 

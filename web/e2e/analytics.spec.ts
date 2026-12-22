@@ -38,7 +38,7 @@ test.describe("分析：概览仪表盘真实数据渲染", () => {
     await expect(page.getByText("激活段漏斗", { exact: true })).toBeVisible();
     await expect(
       page.getByText(
-        "register_success → create_task → activation_completed（按 userId 串联，15 分钟窗口）",
+        "register_success → decision_execution_done → activation_completed（按 userId 串联，15 分钟窗口）",
         { exact: true },
       ),
     ).toBeVisible();

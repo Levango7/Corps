@@ -7,10 +7,15 @@ import {
   EXECUTION_MAX_OUTPUT_TOKENS,
   assertExecutionMembers,
   assertExecutionPlan,
+  executionAnswerTokens,
   resolveExecutionRecipients,
 } from "./plan";
 import { assertCitationRange, assertSourceCitations } from "./sources";
-import { appendFollowUpSection, loadWeeklyFollowUp, stripFollowUpSection } from "./follow-up";
+import {
+  appendFollowUpSection,
+  loadWeeklyFollowUpDetails,
+  stripFollowUpSection,
+} from "./follow-up";
 import { WEEK_MS, weeklyDelegationId } from "./weekly-key";
 
 export { weeklyDelegationId } from "./weekly-key";
@@ -385,7 +390,10 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
 
   try {
     // 回访事实只读、在模型调用前加载；读取失败由 loader 降级为说明，不阻断本周决策。
-    const followUpMarkdown = await loadWeeklyFollowUp(wid, userId, actorRole, now);
+    // details.hit 是服务端事实：是否真的读到了上一周执行（不是模型自述），
+    // 它随 plan 一起落库，供周回访覆盖率（周决策中命中上一周的比例）聚合。
+    const followUpDetails = await loadWeeklyFollowUpDetails(wid, userId, actorRole, now);
+    const followUpMarkdown = followUpDetails.markdown;
     const tracked = await withUsageTracking(
       {
         workspaceId: wid,
@@ -411,7 +419,10 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
     }
     const inputTokens = tracked.usage?.inputTokens ?? 0;
     const outputTokens = tracked.usage?.outputTokens ?? 0;
-    if (inputTokens > EXECUTION_MAX_INPUT_TOKENS || outputTokens > EXECUTION_MAX_OUTPUT_TOKENS) {
+    if (
+      inputTokens > EXECUTION_MAX_INPUT_TOKENS ||
+      executionAnswerTokens(tracked.usage) > EXECUTION_MAX_OUTPUT_TOKENS
+    ) {
       throw new DecisionLoopError(429, "weekly decision exceeded the token budget");
     }
 
@@ -422,7 +433,7 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
     for (const action of actions) {
       if (action.type === "createDocument") {
         assertCitationRange(action.title, sourceCount);
-        assertSourceCitations(action.markdown, sourceCount);
+        assertSourceCitations(action.markdown, []);
       } else if (action.type === "createTask") {
         assertCitationRange(action.title, sourceCount);
         assertCitationRange(action.description, sourceCount);
@@ -463,6 +474,8 @@ export async function createWeeklyDecisionExecution(wid: string, userId: string,
                 summary: tracked.plan!.summary,
                 reasoning: tracked.plan!.reasoning,
                 actions: resolvedActions,
+                followUpWeek: followUpDetails.week,
+                followUpHit: followUpDetails.hit,
               } as unknown as Prisma.InputJsonValue,
               sources: [] as unknown as Prisma.InputJsonValue,
               inputTokens,

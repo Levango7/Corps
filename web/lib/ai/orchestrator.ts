@@ -24,6 +24,11 @@ import {
   buildOrchestrationSystemPrompt,
   buildOrchestrationUserPrompt,
 } from "@/lib/ai/prompts/orchestration";
+import {
+  sumExecutionTokenUsage,
+  toExecutionTokenUsage,
+  type ExecutionTokenUsage,
+} from "@/lib/ai/execution/plan";
 
 /**
  * 联动编排方案——LLM 生成的建议结果。
@@ -51,10 +56,13 @@ export interface OrchestrationPlan {
 export type OrchestrationFailure =
   { kind: "provider"; message: string } | { kind: "format"; message: string };
 
+/** 一次模型调用的计量；reasoning 与可见答案分开，输出预算只看可见答案。 */
+export type OrchestrationUsage = ExecutionTokenUsage;
+
 /** 联动方案生成结果（带计量）：plan + LLM usage（供 withUsageTracking 记账）。 */
 export interface OrchestrationWithUsage {
   plan: OrchestrationPlan | null;
-  usage?: { inputTokens: number; outputTokens: number };
+  usage?: OrchestrationUsage;
   /** plan 为 null 时的失败类别与原因（供 API 层映射错误语义、落审计记录）。 */
   failure?: OrchestrationFailure;
 }
@@ -168,6 +176,22 @@ export function cleanJsonResponse(text: string): string {
   if (fenceMatch && fenceMatch[1]) {
     t = fenceMatch[1].trim();
   }
+  return t;
+}
+
+/**
+ * 对严格 JSON.parse 失败的输出做保守的语法修复（仍会经 normalizePlan 重新校验）。
+ * 只处理模型常见且无歧义的噪声：说明文字包裹、尾部悬空空字符串成员、尾逗号。
+ */
+export function repairJsonText(text: string): string {
+  let t = cleanJsonResponse(text);
+  const first = t.indexOf("{");
+  const last = t.lastIndexOf("}");
+  if (first >= 0 && last > first) t = t.slice(first, last + 1);
+  // 例如 ...依据。",""}：真实模型在 markdown 字段后多写了一个空字符串成员。
+  t = t.replace(/,\s*""\s*(?=[}\]])/g, "");
+  // 尾逗号：{"a":1,} / [1,]
+  t = t.replace(/,\s*(?=[}\]])/g, "");
   return t;
 }
 
@@ -286,6 +310,32 @@ export function normalizePlan(raw: unknown): OrchestrationPlan | null {
   return { summary, reasoning, actions };
 }
 
+/** 解析一次模型文本：严格 JSON 失败后尝试保守修复，再走 normalizePlan。 */
+export function parsePlanFromText(text: string): {
+  plan: OrchestrationPlan | null;
+  error?: string;
+} {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(cleanJsonResponse(text));
+  } catch {
+    try {
+      parsed = JSON.parse(repairJsonText(text));
+    } catch {
+      return { plan: null, error: "model output is not valid JSON" };
+    }
+  }
+  const plan = normalizePlan(parsed);
+  if (!plan) {
+    return { plan: null, error: "model output does not match the plan schema" };
+  }
+  return { plan };
+}
+
+function buildFormatRetryPrompt(prompt: string, error: string): string {
+  return `${prompt}\n\n【格式更正】\n上一次输出未通过服务端校验：${error}。请重新只输出一个合法 JSON 对象，遵守上面的全部规则。不要解释，不要 markdown 代码块。请检查英文双引号是否转义、字段之间是否有多余引号或逗号，以及是否只包含允许的字段。`;
+}
+
 /**
  * 聚合全量上下文 → LLM 建议联动方案（非流式，reasonerModel）。
  *
@@ -356,33 +406,39 @@ export async function suggestOrchestrationWithUsage(
     return { plan: null, failure: { kind: "provider", message } };
   }
 
-  // 3) 解析 + 校验规范化
-  const cleaned = cleanJsonResponse(llmResult.text);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(cleaned);
-  } catch (e) {
-    console.error("[orchestrator] JSON.parse 失败:", e, "raw:", cleaned.slice(0, 200));
-    return { plan: null, failure: { kind: "format", message: "model output is not valid JSON" } };
-  }
-  const plan = normalizePlan(parsed);
-  if (!plan) {
-    console.error("[orchestrator] normalizePlan 返回 null, raw:", cleaned.slice(0, 200));
+  // 3) 解析 + 校验规范化；格式失败只重试一次，避免无限循环或额外费用。
+  let usage = toExecutionTokenUsage(llmResult.usage);
+  let parsed = parsePlanFromText(llmResult.text);
+  if (!parsed.plan) {
+    console.warn("[orchestrator] 首次输出格式无效，重试一次:", parsed.error);
+    try {
+      const retryResult = await callLLM(
+        "orchestrate:suggest:format-retry",
+        { reasoner: true },
+        (model, signal) =>
+          generateText({
+            model,
+            system: withCoT(systemPrompt, model),
+            prompt: buildFormatRetryPrompt(prompt, parsed.error ?? "invalid format"),
+            abortSignal: signal,
+          }),
+      );
+      usage = sumExecutionTokenUsage(usage, toExecutionTokenUsage(retryResult.usage));
+      const retried = parsePlanFromText(retryResult.text);
+      if (retried.plan) return { plan: retried.plan, usage };
+      parsed = retried;
+    } catch (e) {
+      console.error("[orchestrator] 格式重试调用失败:", e instanceof Error ? e.message : String(e));
+    }
+    console.error("[orchestrator] 模型输出格式无效:", parsed.error);
     return {
       plan: null,
-      usage: {
-        inputTokens: llmResult.usage?.inputTokens ?? 0,
-        outputTokens: llmResult.usage?.outputTokens ?? 0,
-      },
-      failure: { kind: "format", message: "model output does not match the plan schema" },
+      usage,
+      failure: { kind: "format", message: parsed.error ?? "model output format invalid" },
     };
   }
-  // LLM 已真实消耗（即使 normalize 失败也要记账），usage 规范化同 assistant/orchestrator 口径
-  const usage = {
-    inputTokens: llmResult.usage?.inputTokens ?? 0,
-    outputTokens: llmResult.usage?.outputTokens ?? 0,
-  };
-  return { plan, usage };
+  // LLM 已真实消耗（即使格式重试失败也要记账），usage 规范化同 assistant/orchestrator 口径
+  return { plan: parsed.plan, usage };
 }
 
 /**

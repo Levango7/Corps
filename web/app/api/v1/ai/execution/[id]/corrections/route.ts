@@ -7,6 +7,7 @@ import { apiMsg } from "@/lib/api-messages";
 import { withRed } from "@/lib/red-metrics";
 import { requirePermission } from "@/lib/permissions";
 import { checkRateLimit } from "@/lib/rate-limit";
+import { trackServerEvent } from "@/lib/analytics-server";
 import { emitWorkspaceEvent } from "@/lib/workspace-events";
 import { syncTaskToAllCalendars } from "@/lib/calendar/sync";
 import { notifyUsers } from "@/lib/notification/record";
@@ -336,6 +337,12 @@ async function createCorrection(req: NextRequest, { params }: { params: Promise<
       title: result.taskTitle,
       status: result.taskStatus,
       updatedBy: userId,
+    });
+    await trackServerEvent({
+      userId,
+      workspaceId: body.wid,
+      name: "decision_execution_corrected",
+      props: { executionId: id, taskId: body.taskId, action: body.action },
     });
 
     console.info(

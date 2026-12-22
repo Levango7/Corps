@@ -16,7 +16,7 @@
  * 图表优先级（FUNNEL-METRICS §5）：
  *  - P0 本工作区周活跃人数卡（**不是** FUNNEL-METRICS 的北极星 WAW：API 字段名叫 waw，
  *    但值是本周本工作区去重 userId，见 overview/route.ts:176-189；跨工作区 WAW 端点至今不存在）
- *  - P0 AARRR 两段漏斗：获客段（landing→signup→submit→register）+ 激活段（register→task→activation）
+ *  - P0 AARRR 两段漏斗：获客段（landing→signup→submit→register）+ 激活段（register→decision_execution_done→activation_completed）
  *  - P0 留存条：D1/D7/D30 回访率
  *  - P1 每日趋势折线（保留现有 SVG 折线，D1 时区修复后数据）
  *  - P1 热门事件列表
@@ -40,6 +40,7 @@ import {
   Filter,
   Repeat,
   Layers,
+  RotateCcw,
 } from "lucide-react";
 import { ApiError, api } from "@/lib/api";
 import { Skeleton } from "@/components/Skeleton";
@@ -86,6 +87,18 @@ interface OverviewData {
   retention: Record<string, RetentionPoint>;
   /** 窗口内去重 sessionId 计数（D3 修复）。 */
   sessions: number;
+  /** 决策执行楔子事件（14 天窗口；事件被截断时只覆盖已加载样本）。 */
+  execution: {
+    done: number;
+    failed: number;
+    corrected: number;
+    rolledBack: number;
+    successRate: number;
+    rollbackRate: number;
+  };
+  /** 首次价值时间：窗口内注册且完成首条 done 的用户 P50 / P90。 */
+  firstValue: { samples: number; medianMinutes: number | null; p90Minutes: number | null };
+  eventsTruncated: boolean;
 }
 
 export default function AnalyticsPage({ params }: { params: Promise<{ wid: string }> }) {
@@ -213,6 +226,67 @@ export default function AnalyticsPage({ params }: { params: Promise<{ wid: strin
           color="var(--muted)"
         />
       </Parallax>
+
+      {/* AI 决策执行楔子事件：来自服务端 execution 事件，只看窗口内已加载事件 */}
+      <section className="bg-[var(--surface)] border border-[var(--border)] rounded-[var(--radius-lg)] shadow-[var(--elev-sm)] p-[var(--space-4)] sm:p-[var(--space-5)] mb-[var(--space-6)]">
+        <h2 className="flex items-center gap-[var(--space-2)] text-[length:var(--text-md)] font-[weight:var(--weight-semibold)] text-[var(--fg)]">
+          <Activity size={16} className="text-[var(--muted)]" />
+          {t("executionSectionTitle", { days: data.range.days })}
+        </h2>
+        <p className="mt-[var(--space-1)] text-[length:var(--text-xs)] text-[var(--muted)]">
+          {t("executionSectionDesc")}
+        </p>
+        <div className="mt-[var(--space-4)] grid grid-cols-2 lg:grid-cols-4 gap-[var(--space-3)]">
+          <StatCard
+            icon={Activity}
+            label={t("executionDone")}
+            value={data.execution.done}
+            color="var(--success)"
+          />
+          <StatCard
+            icon={AlertTriangle}
+            label={t("executionFailed")}
+            value={data.execution.failed}
+            color="var(--danger-fg)"
+          />
+          <StatCard
+            icon={Repeat}
+            label={t("executionCorrected")}
+            value={data.execution.corrected}
+            color="var(--warn)"
+          />
+          <StatCard
+            icon={RotateCcw}
+            label={t("executionRolledBack")}
+            value={data.execution.rolledBack}
+            color="var(--muted)"
+          />
+        </div>
+        {data.execution.done + data.execution.failed + data.execution.rolledBack > 0 && (
+          <p className="mt-[var(--space-3)] text-[length:var(--text-xs)] text-[var(--fg-2)] tabular-nums">
+            {t("executionRates", {
+              successRate: data.execution.successRate,
+              rollbackRate: data.execution.rollbackRate,
+            })}
+          </p>
+        )}
+        {data.eventsTruncated && (
+          <p className="mt-[var(--space-2)] text-[length:var(--text-xs)] text-[var(--warn)]">
+            {t("executionTruncated")}
+          </p>
+        )}
+        <p className="mt-[var(--space-2)] text-[length:var(--text-xs)] text-[var(--fg-2)] tabular-nums">
+          {data.firstValue.samples > 0 &&
+          data.firstValue.medianMinutes !== null &&
+          data.firstValue.p90Minutes !== null
+            ? t("firstValueSummary", {
+                minutes: data.firstValue.medianMinutes,
+                p90: data.firstValue.p90Minutes,
+                samples: data.firstValue.samples,
+              })
+            : t("firstValueEmpty")}
+        </p>
+      </section>
 
       {/* 获客段漏斗 */}
       <FunnelSection

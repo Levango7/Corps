@@ -51,6 +51,7 @@ const execution = {
   },
   results: { actions: [{ success: true, result: { id: taskId } }] },
   humanNote: "备注原文不应出现在总览",
+  corrections: [],
   createdAt: new Date("2026-12-01T08:00:00.000Z"),
   finishedAt: new Date("2026-12-01T09:00:00.000Z"),
 };
@@ -114,6 +115,7 @@ describe("decision cockpit overview route", () => {
         plan: true,
         results: true,
         humanNote: true,
+        corrections: true,
         createdAt: true,
         finishedAt: true,
       },
@@ -133,6 +135,28 @@ describe("decision cockpit overview route", () => {
         }),
       }),
     );
+  });
+
+  it("总览透传周回访覆盖率，但不返回 plan 里的原始回访标记", async () => {
+    mocks.findExecutions.mockResolvedValue([
+      {
+        ...execution,
+        plan: {
+          ...execution.plan,
+          followUpWeek: "weekly-2026-11-23",
+          followUpHit: true,
+        },
+      },
+    ]);
+    const response = await GET(request());
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.data.totals).toMatchObject({
+      followUpAttempts: 1,
+      followUpHits: 1,
+      followUpRate: 100,
+    });
+    expect(JSON.stringify(body)).not.toContain("followUpWeek");
   });
 
   it("超过窗口上限时标记 truncated 并只聚合前 500 条", async () => {

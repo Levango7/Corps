@@ -1,6 +1,12 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { cleanJsonResponse, normalizePlan, validateActionFields } from "@/lib/ai/orchestrator";
+import {
+  cleanJsonResponse,
+  normalizePlan,
+  parsePlanFromText,
+  repairJsonText,
+  validateActionFields,
+} from "@/lib/ai/orchestrator";
 
 /**
  * 跨能力联动编排引擎的**纯校验层**测试（cleanJsonResponse /
@@ -31,6 +37,35 @@ describe("cleanJsonResponse", () => {
 
   it("非 JSON 文本不动（交给上层 JSON.parse 判错）", () => {
     expect(cleanJsonResponse("就是一段话")).toBe("就是一段话");
+  });
+});
+
+describe("repairJsonText / parsePlanFromText", () => {
+  const malformed =
+    '{"summary":"上线","reasoning":"安排","actions":[{"type":"createTask","title":"准备","description":"完成","priority":"high"}],""}';
+
+  it("修复真实 live 中出现的尾部悬空空字符串成员", () => {
+    const result = parsePlanFromText(malformed);
+    expect(result.error).toBeUndefined();
+    expect(result.plan?.summary).toBe("上线");
+    expect(result.plan?.actions).toHaveLength(1);
+  });
+
+  it("修复说明文字包裹与尾逗号", () => {
+    const repaired = repairJsonText('说明：\n{"summary":"s","reasoning":"r","actions":[],}');
+    expect(JSON.parse(repaired)).toEqual({ summary: "s", reasoning: "r", actions: [] });
+  });
+
+  it("真正无法修复的文本返回 invalid JSON，不伪造 plan", () => {
+    const result = parsePlanFromText("{not json");
+    expect(result.plan).toBeNull();
+    expect(result.error).toContain("not valid JSON");
+  });
+
+  it("JSON 合法但不符合 plan schema 时返回 schema 错误", () => {
+    const result = parsePlanFromText('{"summary":"s","reasoning":"r","actions":"bad"}');
+    expect(result.plan).toBeNull();
+    expect(result.error).toContain("plan schema");
   });
 });
 

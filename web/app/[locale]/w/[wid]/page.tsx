@@ -42,6 +42,7 @@ import { useTranslations } from "next-intl";
 import { useToast } from "@/components/Toast";
 import type { WorkspaceSummary, Role } from "@/lib/types";
 import Onboarding from "@/components/Onboarding";
+import DelegationEntry from "@/components/DelegationEntry";
 import DashboardGrid, { type DashboardGridHandle } from "@/components/dashboard/DashboardGrid";
 import AddWidgetDialog from "@/components/dashboard/AddWidgetDialog";
 import WidgetGrid from "@/components/WidgetGrid";
@@ -489,6 +490,8 @@ export default function HomePage({ params }: { params: Promise<{ wid: string }> 
           )}
         </div>
       </div>
+
+      <DelegationEntry wid={wid} />
 
       {/* 主体：仪表盘网格 */}
       {!wsLoaded ? (

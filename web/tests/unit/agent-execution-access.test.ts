@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
   findFirst: vi.fn(),
   rollback: vi.fn(),
+  track: vi.fn(),
 }));
 
 vi.mock("@/lib/ai/shared", () => ({
@@ -26,6 +27,7 @@ vi.mock("@/lib/ai/execution/rollback", () => ({
   rollbackAgentExecution: mocks.rollback,
   ExecutionRollbackError: class ExecutionRollbackError extends Error {},
 }));
+vi.mock("@/lib/analytics-server", () => ({ trackServerEvent: mocks.track }));
 
 import { GET as listExecutions } from "@/app/api/v1/ai/execution/route";
 import { GET as getExecution } from "@/app/api/v1/ai/execution/[id]/route";
@@ -61,6 +63,7 @@ describe("decision execution record access", () => {
     mocks.requirePermission.mockResolvedValue(null);
     mocks.findMany.mockResolvedValue([]);
     mocks.findFirst.mockResolvedValue(null);
+    mocks.track.mockResolvedValue(undefined);
     mocks.runWithWorkspace.mockImplementation(async (_wid, fn) =>
       fn({ agentExecution: { findMany: mocks.findMany, findFirst: mocks.findFirst } }),
     );
@@ -130,5 +133,25 @@ describe("decision execution record access", () => {
     expect(response.status).toBe(200);
     expect(mocks.requirePermission).not.toHaveBeenCalled();
     expect(mocks.rollback).toHaveBeenCalledWith(wid, executionId, "user-1");
+    expect(mocks.track).toHaveBeenCalledWith({
+      userId: "user-1",
+      workspaceId: wid,
+      name: "decision_execution_rolled_back",
+      props: { executionId },
+    });
+  });
+
+  it("owner/admin 代他人撤销时显式走 allowProxy，并先校验文档/任务删除权限", async () => {
+    setRole("admin");
+    mocks.findFirst.mockResolvedValue({ actorId: "user-2" });
+    mocks.rollback.mockResolvedValue({ id: executionId, status: "rolled_back" });
+    const response = await rollbackExecution(rollbackRequest(), {
+      params: Promise.resolve({ id: executionId }),
+    } as never);
+    expect(response.status).toBe(200);
+    expect(mocks.requirePermission).toHaveBeenCalledTimes(2);
+    expect(mocks.rollback).toHaveBeenCalledWith(wid, executionId, "user-1", {
+      allowProxy: true,
+    });
   });
 });

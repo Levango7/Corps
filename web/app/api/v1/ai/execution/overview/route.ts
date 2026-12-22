@@ -64,6 +64,7 @@ async function getExecutionOverview(req: NextRequest) {
           plan: true,
           results: true,
           humanNote: true,
+          corrections: true,
           createdAt: true,
           finishedAt: true,
         },

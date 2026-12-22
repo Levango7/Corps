@@ -6,6 +6,75 @@ export const EXECUTION_MAX_ACTIONS = 5;
 export const EXECUTION_MAX_INPUT_TOKENS = 8_000;
 export const EXECUTION_MAX_OUTPUT_TOKENS = 2_000;
 
+/** 模型返回的 usage 拆分（字段缺省表示 provider 没有回报该明细）。 */
+export interface ExecutionTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+  /** 用户可见的答案文本 token（不含 reasoning）。 */
+  textTokens?: number;
+  /** 模型内部推理 token。 */
+  reasoningTokens?: number;
+}
+
+/** 从 AI SDK 的 usage（可选带 reasoning 明细）提取执行预算需要的统一结构。 */
+export function toExecutionTokenUsage(
+  usage:
+    | {
+        inputTokens?: number;
+        outputTokens?: number;
+        outputTokenDetails?: { textTokens?: number; reasoningTokens?: number };
+      }
+    | undefined,
+): ExecutionTokenUsage {
+  const details = usage?.outputTokenDetails;
+  return {
+    inputTokens: usage?.inputTokens ?? 0,
+    outputTokens: usage?.outputTokens ?? 0,
+    ...(typeof details?.textTokens === "number" ? { textTokens: details.textTokens } : {}),
+    ...(typeof details?.reasoningTokens === "number"
+      ? { reasoningTokens: details.reasoningTokens }
+      : {}),
+  };
+}
+
+/**
+ * 用于 EXECUTION_MAX_OUTPUT_TOKENS 的可见答案 token。
+ *
+ * reasoning 是模型内部思考，不应让用户等完后被「输出超限」驳回——它仍然计入
+ * usage 日志和配额（见 usage-tracker / usage-limit），但不占这个输出预算。
+ * provider 不回报拆分时回退到 outputTokens，保持旧的保守口径。
+ */
+export function executionAnswerTokens(usage: ExecutionTokenUsage | undefined): number {
+  if (!usage) return 0;
+  if (typeof usage.textTokens === "number") return usage.textTokens;
+  if (typeof usage.reasoningTokens === "number") {
+    return Math.max(0, usage.outputTokens - usage.reasoningTokens);
+  }
+  return usage.outputTokens;
+}
+
+/** 合并多次模型调用（例如格式重试）的 usage，预算与计费都按总消耗。 */
+export function sumExecutionTokenUsage(...usages: ExecutionTokenUsage[]): ExecutionTokenUsage {
+  const inputTokens = usages.reduce((sum, usage) => sum + usage.inputTokens, 0);
+  const outputTokens = usages.reduce((sum, usage) => sum + usage.outputTokens, 0);
+  const hasBreakdown = usages.some(
+    (usage) => usage.textTokens !== undefined || usage.reasoningTokens !== undefined,
+  );
+  if (!hasBreakdown) return { inputTokens, outputTokens };
+  const textTokens = usages.reduce((sum, usage) => sum + executionAnswerTokens(usage), 0);
+  const hasReasoning = usages.some((usage) => usage.reasoningTokens !== undefined);
+  return {
+    inputTokens,
+    outputTokens,
+    textTokens,
+    ...(hasReasoning
+      ? {
+          reasoningTokens: usages.reduce((sum, usage) => sum + (usage.reasoningTokens ?? 0), 0),
+        }
+      : {}),
+  };
+}
+
 const ALLOWED_TYPES = new Set(["createDocument", "createTask", "notify"]);
 
 export class ExecutionPlanError extends Error {

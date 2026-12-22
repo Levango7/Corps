@@ -33,7 +33,8 @@ export interface ExecutionSourceBundle {
   prompt: string;
   /**
    * 已截断的材料正文（与送模型的 included 片段一致），只在内存中使用：
-   * 供确定性“任务/通知不得复制材料原文”护栏比对，不落库。
+   * 与 refs 同序同长（空白材料也占位），供确定性“任务/通知不得复制材料原文”护栏
+   * 与引文原文摘录校验比对，不落库。
    */
   privateContents: string[];
 }
@@ -257,7 +258,8 @@ export async function loadExecutionSources(
     const truncation = truncated
       ? `\n（材料已截断，仅提供前 ${includedCodepoints.length}/${codepoints.length} 个字符）`
       : "";
-    if (included) privateContents.push(included);
+    // 必须与 refs 按下标对齐（空材料也占位），[S#] 引文校验依赖 index → 原文。
+    privateContents.push(included);
     blocks.push(
       `### [S${index + 1}] ${SOURCE_LABELS[source.type]}：${safeInline(source.title)}` +
         `\n更新时间：${source.updatedAt.toISOString()}${truncation}\n${included || "（空白材料）"}`,
@@ -278,6 +280,46 @@ function citationIndices(text: string): number[] {
   return [...text.matchAll(/\[S(\d+)\]/g)].map((match) => Number(match[1]));
 }
 
+const QUOTE_DELIMITERS: ReadonlyArray<readonly [string, string]> = [
+  ["「", "」"],
+  ["『", "』"],
+  ["“", "”"],
+  ['"', '"'],
+  ["`", "`"],
+];
+
+const MIN_CITATION_QUOTE_CHARS = 8;
+
+/**
+ * 引文摘录归一化：NFKC（全角数字/字母）、大小写、空白、零宽字符与引号样式不敏感。
+ * 不做语义归一化；归一化后必须仍是原文的连续子串。
+ */
+function normalizeCitationQuote(value: string): string {
+  return value
+    .normalize("NFKC")
+    .toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, "")
+    .replace(/\s+/g, "")
+    .replace(/[“”"'‘’「」『』]/g, "");
+}
+
+/** 读取紧跟在 [S#] 后的原文摘录；允许空白与可选的冒号（: / ：）。 */
+function readQuotedExcerpt(markdown: string, afterMarker: number): string | null {
+  let cursor = afterMarker;
+  while (cursor < markdown.length && /\s/.test(markdown.charAt(cursor))) cursor += 1;
+  if (markdown.charAt(cursor) === ":" || markdown.charAt(cursor) === "：") {
+    cursor += 1;
+    while (cursor < markdown.length && /\s/.test(markdown.charAt(cursor))) cursor += 1;
+  }
+  for (const [open, close] of QUOTE_DELIMITERS) {
+    if (markdown.charAt(cursor) !== open) continue;
+    const end = markdown.indexOf(close, cursor + 1);
+    if (end < 0) return null;
+    return markdown.slice(cursor + 1, end);
+  }
+  return null;
+}
+
 /**
  * 任何模型可写文本都不能出现超出已绑定范围的 [S#]；无材料时任何 [S#] 都无效。
  * 这防止 summary/reasoning/任务/通知伪造来源标记。
@@ -289,11 +331,14 @@ export function assertCitationRange(text: string, sourceCount: number): void {
 }
 
 /**
- * 绑定材料时，决策文档必须至少出现一个合法 [S#] 引用，且不得引用未绑定编号。
+ * 绑定材料时，决策文档必须至少出现一个 [S#]，每个 [S#] 后必须紧跟原文摘录：
+ * `[S1]「原文摘录」`（也接受 “…” / "…" / `…` 与可选冒号）。摘录经归一化后必须是对应
+ * 编号材料（模型实际看到的 included 片段）的连续子串，且至少 8 个字符。
  *
- * 这是格式/范围校验，不声称引文在语义上支持结论；完整的引文子串校验留给下一竖切。
+ * 这是确定性的“来自原文”校验，不声称引文在语义上支持结论；语义评测仍另做。
  */
-export function assertSourceCitations(markdown: string, sourceCount: number): void {
+export function assertSourceCitations(markdown: string, sourceContents: readonly string[]): void {
+  const sourceCount = sourceContents.length;
   const citations = citationIndices(markdown);
   if (sourceCount === 0) {
     if (citations.length > 0) {
@@ -305,6 +350,27 @@ export function assertSourceCitations(markdown: string, sourceCount: number): vo
     throw new ExecutionSourceError("decision document must cite bound materials");
   }
   assertCitationRange(markdown, sourceCount);
+  const normalizedSources = sourceContents.map(normalizeCitationQuote);
+  let foundAny = false;
+  for (const match of markdown.matchAll(/\[S(\d+)\]/g)) {
+    const sourceIndex = Number(match[1]) - 1;
+    const excerpt = readQuotedExcerpt(markdown, (match.index ?? 0) + match[0].length);
+    if (excerpt === null) {
+      throw new ExecutionSourceError("citation must include a verbatim quote after [S#]");
+    }
+    const normalizedExcerpt = normalizeCitationQuote(excerpt);
+    if (Array.from(normalizedExcerpt).length < MIN_CITATION_QUOTE_CHARS) {
+      throw new ExecutionSourceError("citation quote is too short");
+    }
+    if (!normalizedSources[sourceIndex]?.includes(normalizedExcerpt)) {
+      throw new ExecutionSourceError("citation quote does not appear in the cited material");
+    }
+    foundAny = true;
+  }
+  if (!foundAny) {
+    // 不可达（citations.length > 0），保留防御式语义。
+    throw new ExecutionSourceError("decision document must cite bound materials");
+  }
 }
 
 /**

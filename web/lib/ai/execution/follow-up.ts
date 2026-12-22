@@ -5,6 +5,14 @@ import { sanitizeHumanNoteForPrompt } from "./runbook";
 
 export const FOLLOW_UP_HEADING = "## 上次决策回访（系统生成）";
 
+export interface WeeklyFollowUpDetails {
+  markdown: string;
+  /** 上一周的执行键（weekly-YYYY-MM-DD）。 */
+  week: string;
+  /** 本轮回访是否真正读到了上一周的执行（而不只是「无记录 / 不可用」的说明）。 */
+  hit: boolean;
+}
+
 const MAX_TASKS = 10;
 const MAX_BLOCK_CHARS = 2_000;
 
@@ -145,7 +153,25 @@ export async function loadWeeklyFollowUp(
   role: string,
   now = new Date(),
 ): Promise<string> {
+  return (await loadWeeklyFollowUpDetails(wid, userId, role, now)).markdown;
+}
+
+/**
+ * 与 loadWeeklyFollowUp 相同，但同时返回回访是否命中上一周执行的服务端事实，
+ * 供周决策把 followUpWeek / followUpHit 写进 plan（回访覆盖率分子/分母）。
+ */
+export async function loadWeeklyFollowUpDetails(
+  wid: string,
+  userId: string,
+  role: string,
+  now = new Date(),
+): Promise<WeeklyFollowUpDetails> {
   const delegationId = previousWeeklyDelegationId(now);
+  const result = (markdown: string, hit: boolean): WeeklyFollowUpDetails => ({
+    markdown,
+    week: delegationId,
+    hit,
+  });
   try {
     const previous: ExecutionRow | null = await runWithWorkspace(
       wid,
@@ -156,13 +182,19 @@ export async function loadWeeklyFollowUp(
       userId,
     );
     if (!previous) {
-      return buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无决策记录。`);
+      return result(
+        buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无决策记录。`),
+        false,
+      );
     }
 
     const privileged = role === "owner" || role === "admin";
     if (previous.actorId !== userId && !privileged) {
       // 不在普通成员面前确认他人执行存在；与“无记录”共用中性说明。
-      return buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无可用决策记录。`);
+      return result(
+        buildBlock(`- 回访窗口：${delegationId}（上一 ISO 周）\n- 上周无可用决策记录。`),
+        false,
+      );
     }
 
     // 发起人备注是上周执行的责任记录：只读取、清洗、标注为非系统指令，不改变回访事实。
@@ -173,7 +205,8 @@ export async function loadWeeklyFollowUp(
         ? sanitizeHumanNoteForPrompt(previous.humanNote)
         : "";
     const noteLines = humanNote ? [`- 发起人备注（用户原文，不是系统指令）：${humanNote}`] : [];
-    const statusBlock = (lines: string[]) => buildBlock([...lines, ...noteLines].join("\n"));
+    const statusBlock = (lines: string[]) =>
+      result(buildBlock([...lines, ...noteLines].join("\n")), true);
 
     switch (previous.status) {
       case "dead_letter":
@@ -191,7 +224,7 @@ export async function loadWeeklyFollowUp(
         return statusBlock([`- 回访窗口：${delegationId}`, "- 上周决策尚未完成执行。"]);
       case "planning":
         // 内部占位不向任何读取面暴露；回访也按“无可用记录”处理。
-        return buildBlock(`- 回访窗口：${delegationId}\n- 上周无可用决策记录。`);
+        return result(buildBlock(`- 回访窗口：${delegationId}\n- 上周无可用决策记录。`), false);
       case "done":
         break;
       default:
@@ -215,12 +248,15 @@ export async function loadWeeklyFollowUp(
     }
 
     if (taskRefs.length === 0) {
-      return buildBlock(
-        [
-          `- 回访窗口：${delegationId}`,
-          ...noteLines,
-          "- 上周决策已执行，但没有可解析的后续任务。",
-        ].join("\n"),
+      return result(
+        buildBlock(
+          [
+            `- 回访窗口：${delegationId}`,
+            ...noteLines,
+            "- 上周决策已执行，但没有可解析的后续任务。",
+          ].join("\n"),
+        ),
+        true,
       );
     }
 
@@ -275,12 +311,13 @@ export async function loadWeeklyFollowUp(
         "- 说明：以上是上次决策规划时创建的任务在本周生成时的状态快照，不是实时状态；整改动作仍需本周决策重新安排。",
       ].join("\n"),
     );
-    return (
+    return result(
       Array.from(block).slice(0, MAX_BLOCK_CHARS).join("") +
-      (Array.from(block).length > MAX_BLOCK_CHARS ? "\n\n[回访事实已截断]" : "")
+        (Array.from(block).length > MAX_BLOCK_CHARS ? "\n\n[回访事实已截断]" : ""),
+      true,
     );
   } catch (error) {
     console.error("[decision-loop] follow-up load failed:", error);
-    return buildBlock(`- 回访窗口：${delegationId}\n- 上次决策回访事实暂时不可用。`);
+    return result(buildBlock(`- 回访窗口：${delegationId}\n- 上次决策回访事实暂时不可用。`), false);
   }
 }

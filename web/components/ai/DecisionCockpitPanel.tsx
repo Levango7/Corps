@@ -22,6 +22,9 @@ interface OverviewWeek {
   blocked: number;
   unassigned: number;
   completionRate: number;
+  followUpAttempts: number;
+  followUpHits: number;
+  followUpRate: number | null;
 }
 
 interface AttentionItem {
@@ -59,7 +62,15 @@ interface OverviewData {
     rolledBack: number;
     pending: number;
     weekly: number;
+    corrected: number;
+    correctedDone: number;
+    correctionRate: number;
+    successRate: number;
+    rollbackRate: number;
     truncated: boolean;
+    followUpAttempts: number;
+    followUpHits: number;
+    followUpRate: number | null;
   };
   tasks: {
     tasks: number;
@@ -220,8 +231,28 @@ export default function DecisionCockpitPanel({ wid }: { wid: string }) {
             weekly: totals.weekly,
           })}
         </p>
+        {totals.done + totals.failed + totals.rolledBack > 0 && (
+          <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
+            {t("cockpitHealthSummary", {
+              successRate: totals.successRate,
+              rollbackRate: totals.rollbackRate,
+              correctedDone: totals.correctedDone,
+              correctionRate: totals.correctionRate,
+              done: totals.done,
+            })}
+          </p>
+        )}
         <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
           {t("cockpitWindowHint")}
+        </p>
+        <p className="mt-1 text-[length:var(--text-xs)] text-[var(--muted)]">
+          {totals.followUpRate === null
+            ? t("cockpitFollowUpEmpty")
+            : t("cockpitFollowUpSummary", {
+                rate: totals.followUpRate,
+                hits: totals.followUpHits,
+                attempts: totals.followUpAttempts,
+              })}
         </p>
         {totals.truncated && (
           <p role="status" className="mt-1 text-[length:var(--text-xs)] text-[var(--danger-fg)]">

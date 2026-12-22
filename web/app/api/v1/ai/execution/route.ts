@@ -20,6 +20,7 @@ import {
   assertExecutionMembers,
   assertExecutionPlan,
   resolveExecutionRecipients,
+  executionAnswerTokens,
   ExecutionPlanError,
   EXECUTION_MAX_INPUT_TOKENS,
   EXECUTION_MAX_OUTPUT_TOKENS,
@@ -205,7 +206,10 @@ async function postAgentExecution(req: NextRequest) {
     }
     const inputTokens = tracked.usage?.inputTokens ?? 0;
     const outputTokens = tracked.usage?.outputTokens ?? 0;
-    if (inputTokens > EXECUTION_MAX_INPUT_TOKENS || outputTokens > EXECUTION_MAX_OUTPUT_TOKENS) {
+    if (
+      inputTokens > EXECUTION_MAX_INPUT_TOKENS ||
+      executionAnswerTokens(tracked.usage) > EXECUTION_MAX_OUTPUT_TOKENS
+    ) {
       await releaseExecutionClaim({ wid: body.wid, userId: ctx.payload.sub, claim });
       claim = null;
       return NextResponse.json(
@@ -221,7 +225,7 @@ async function postAgentExecution(req: NextRequest) {
     for (const action of plannedActions) {
       if (action.type === "createDocument") {
         assertCitationRange(action.title, sourceCount);
-        assertSourceCitations(action.markdown, sourceCount);
+        assertSourceCitations(action.markdown, sourceBundle.privateContents);
       } else if (action.type === "createTask") {
         assertCitationRange(action.title, sourceCount);
         assertCitationRange(action.description, sourceCount);

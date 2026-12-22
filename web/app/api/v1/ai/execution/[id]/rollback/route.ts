@@ -6,6 +6,7 @@ import { authFailure } from "@/lib/auth-response";
 import { requirePermission } from "@/lib/permissions";
 import { apiMsg } from "@/lib/api-messages";
 import { withRed } from "@/lib/red-metrics";
+import { trackServerEvent } from "@/lib/analytics-server";
 import { rollbackAgentExecution, ExecutionRollbackError } from "@/lib/ai/execution/rollback";
 
 const bodySchema = z.object({ wid: z.string().uuid() });
@@ -65,7 +66,16 @@ async function postAgentExecutionRollback(
     }
   }
   try {
-    const data = await rollbackAgentExecution(body.wid, id, ctx.payload.sub);
+    const data =
+      target.actorId !== ctx.payload.sub
+        ? await rollbackAgentExecution(body.wid, id, ctx.payload.sub, { allowProxy: true })
+        : await rollbackAgentExecution(body.wid, id, ctx.payload.sub);
+    await trackServerEvent({
+      userId: ctx.payload.sub,
+      workspaceId: body.wid,
+      name: "decision_execution_rolled_back",
+      props: { executionId: id },
+    });
     return NextResponse.json({ code: 200, data, message: apiMsg(req, "ok") });
   } catch (error) {
     if (error instanceof ExecutionRollbackError) {

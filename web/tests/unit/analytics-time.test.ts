@@ -60,14 +60,15 @@ describe("shanghaiWeekKey", () => {
 });
 
 describe("CORE_EVENTS", () => {
-  it("含 6 个核心行为事件", () => {
-    expect(CORE_EVENTS.size).toBe(6);
+  it("含 7 个核心行为事件（含首条决策执行完成）", () => {
+    expect(CORE_EVENTS.size).toBe(7);
     expect(CORE_EVENTS.has("session_start")).toBe(true);
     expect(CORE_EVENTS.has("create_task")).toBe(true);
     expect(CORE_EVENTS.has("task_status_change")).toBe(true);
     expect(CORE_EVENTS.has("create_comment")).toBe(true);
     expect(CORE_EVENTS.has("create_decision")).toBe(true);
     expect(CORE_EVENTS.has("invite_member")).toBe(true);
+    expect(CORE_EVENTS.has("decision_execution_done")).toBe(true);
   });
 
   it("排除低价值信号", () => {

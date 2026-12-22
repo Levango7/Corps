@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { shanghaiDay, shanghaiWeekKey, CORE_EVENTS } from "@/lib/analytics-time";
 import { matchFunnel, type FunnelEvent } from "@/lib/analytics-funnel";
+import { summarizeExecutionEvents, summarizeFirstValue } from "@/lib/analytics-execution";
 import { apiMsg } from "@/lib/api-messages";
 import { requirePermission } from "@/lib/permissions";
 import { authFailure } from "@/lib/auth-response";
@@ -20,6 +21,8 @@ import { withRed } from "@/lib/red-metrics";
  *  - retention：D1/D7/D30 回访率（D3 修复）
  *  - sessions：窗口内去重 sessionId 计数（D3 修复）
  *  - activeUsers：过渡期保留（面板切换完成前双发），随后移除
+ *  - execution：决策执行楔子事件（done / terminal failed / corrected / rolled_back）在当前窗口内的计数与比率
+ *  - firstValue：窗口内注册并完成首条决策执行的用户，注册 → 首次 done 的中位分钟数
  *
  * 权限：owner/admin 可见（成员返回 403）。
  * RLS：走 runWithWorkspace，工作区隔离。
@@ -41,7 +44,7 @@ const ACQUISITION_STEPS = [
 /** 激活段漏斗步骤（按 workspaceId+userId 分组串联，全服务端事件）。 */
 const ACTIVATION_STEPS = [
   { name: "register_success", labelKey: "funnelRegisterSuccess" },
-  { name: "create_task", labelKey: "funnelCreateTask" },
+  { name: "decision_execution_done", labelKey: "funnelDecisionExecutionDone" },
   { name: "activation_completed", labelKey: "funnelActivationCompleted" },
 ] as const;
 
@@ -254,6 +257,8 @@ async function getAnalyticsOverview(
           waw: { weekStart: weekStartKey, users: wawUsers },
           retention,
           sessions,
+          execution: summarizeExecutionEvents(allEvents),
+          firstValue: summarizeFirstValue(allEvents),
         };
       },
       ctx.payload.sub,

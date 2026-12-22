@@ -1,5 +1,6 @@
 import { buildRunbookTrace, type RunbookMemberRow, type RunbookTaskRow } from "./runbook";
 import { WEEK_MS, weeklyDelegationId } from "./weekly-key";
+import { readCorrections } from "./corrections";
 
 /**
  * 工作区决策驾驶舱（D2）：把多次执行聚合成只读总览。
@@ -33,6 +34,7 @@ export interface OverviewExecutionRow {
   plan: unknown;
   results: unknown;
   humanNote: string | null;
+  corrections?: unknown;
   createdAt: Date;
   finishedAt: Date | null;
 }
@@ -64,6 +66,12 @@ export interface OverviewWeekBucket {
   blocked: number;
   unassigned: number;
   completionRate: number;
+  /** 该周生成且记录了回访事实的周决策数（周回访覆盖率分母）。 */
+  followUpAttempts: number;
+  /** 其中真正读到上一周周执行（含失败 / 撤销 / 在途状态）的周决策数。 */
+  followUpHits: number;
+  /** followUpHits / followUpAttempts，0–100 整数；该周没有可统计周决策时为 null。 */
+  followUpRate: number | null;
 }
 
 export interface OverviewRecentExecution {
@@ -83,8 +91,24 @@ export interface OverviewTotals {
   rolledBack: number;
   pending: number;
   weekly: number;
+  /** 窗口内至少有一条有效人工纠偏记录的执行数（只统计结构化纠偏日志，不含 humanNote）。 */
+  corrected: number;
+  /** 窗口内 done 执行中至少有一条有效人工纠偏记录的执行数（人工纠偏率的分子）。 */
+  correctedDone: number;
+  /** 人工纠偏率：correctedDone / done，0–100 整数；无 done 时为 0。 */
+  correctionRate: number;
+  /** 终态执行成功率：done / (done + dead_letter + rolled_back)，0–100 整数；无终态时为 0。 */
+  successRate: number;
+  /** 成功产物被整笔撤销的比例：rolled_back / (done + rolled_back)，0–100 整数；分母为 0 时为 0。 */
+  rollbackRate: number;
   /** 窗口内执行数超过查询上限，totals/trend 只覆盖最近的一部分。 */
   truncated: boolean;
+  /** 窗口内记录了回访事实的周决策数。 */
+  followUpAttempts: number;
+  /** 其中真正读到上一周周执行的周决策数。 */
+  followUpHits: number;
+  /** followUpHits / followUpAttempts，0–100 整数；无样本时为 null。 */
+  followUpRate: number | null;
 }
 
 export interface OverviewTaskTotals {
@@ -106,6 +130,24 @@ export interface ExecutionOverview {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * 读 W 周决策 plan 上由服务端写入的回访事实（decision-loop 在读取上一周执行后落盘）。
+ * 旧记录没有该字段，返回 null（不计入分子 / 分母）。
+ */
+export function readFollowUpFact(plan: unknown): { week: string; hit: boolean } | null {
+  if (!isRecord(plan)) return null;
+  const { followUpWeek, followUpHit } = plan;
+  if (typeof followUpWeek !== "string" || !/^weekly-\d{4}-\d{2}-\d{2}$/.test(followUpWeek)) {
+    return null;
+  }
+  if (typeof followUpHit !== "boolean") return null;
+  return { week: followUpWeek, hit: followUpHit };
+}
+
+function followUpRate(attempts: number, hits: number): number | null {
+  return attempts === 0 ? null : Math.round((hits / attempts) * 100);
 }
 
 function planSummary(value: unknown): string {
@@ -157,6 +199,9 @@ export function buildExecutionOverview(input: {
       blocked: 0,
       unassigned: 0,
       completionRate: 0,
+      followUpAttempts: 0,
+      followUpHits: 0,
+      followUpRate: null,
     });
   }
 
@@ -167,7 +212,15 @@ export function buildExecutionOverview(input: {
     rolledBack: 0,
     pending: 0,
     weekly: 0,
+    corrected: 0,
+    correctedDone: 0,
+    correctionRate: 0,
+    successRate: 0,
+    rollbackRate: 0,
     truncated: input.truncated ?? false,
+    followUpAttempts: 0,
+    followUpHits: 0,
+    followUpRate: null,
   };
   const taskTotals: OverviewTaskTotals = {
     tasks: 0,
@@ -186,6 +239,9 @@ export function buildExecutionOverview(input: {
     else if (execution.status === "rolled_back") totals.rolledBack += 1;
     else totals.pending += 1;
     if (execution.delegationId.startsWith("weekly-")) totals.weekly += 1;
+    const hasCorrections = readCorrections(execution.corrections).length > 0;
+    if (hasCorrections) totals.corrected += 1;
+    if (execution.status === "done" && hasCorrections) totals.correctedDone += 1;
 
     const trace = buildRunbookTrace({
       plan: execution.plan,
@@ -211,6 +267,16 @@ export function buildExecutionOverview(input: {
       bucket.overdue += trace.kpi.overdue;
       bucket.blocked += trace.kpi.blocked;
       bucket.unassigned += trace.kpi.unassigned;
+    }
+    const followUp = readFollowUpFact(execution.plan);
+    // 只统计服务端标记过的周运营决策；failed-* 占位、旧记录和普通执行不计入。
+    if (followUp && /^weekly-\d{4}-\d{2}-\d{2}$/.test(execution.delegationId)) {
+      totals.followUpAttempts += 1;
+      if (followUp.hit) totals.followUpHits += 1;
+      if (bucket) {
+        bucket.followUpAttempts += 1;
+        if (followUp.hit) bucket.followUpHits += 1;
+      }
     }
 
     for (const action of trace.actions) {
@@ -240,10 +306,19 @@ export function buildExecutionOverview(input: {
 
   taskTotals.completionRate =
     taskTotals.tasks === 0 ? 0 : Math.round((taskTotals.completed / taskTotals.tasks) * 100);
+  const terminalCount = totals.done + totals.failed + totals.rolledBack;
+  totals.successRate = terminalCount === 0 ? 0 : Math.round((totals.done / terminalCount) * 100);
+  const reversibleCount = totals.done + totals.rolledBack;
+  totals.rollbackRate =
+    reversibleCount === 0 ? 0 : Math.round((totals.rolledBack / reversibleCount) * 100);
+  totals.correctionRate =
+    totals.done === 0 ? 0 : Math.round((totals.correctedDone / totals.done) * 100);
+  totals.followUpRate = followUpRate(totals.followUpAttempts, totals.followUpHits);
 
   for (const bucket of weekBuckets.values()) {
     bucket.completionRate =
       bucket.tasks === 0 ? 0 : Math.round((bucket.completed / bucket.tasks) * 100);
+    bucket.followUpRate = followUpRate(bucket.followUpAttempts, bucket.followUpHits);
   }
 
   attention.sort((left, right) => {

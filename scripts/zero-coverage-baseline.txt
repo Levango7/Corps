@@ -90,10 +90,8 @@ app/api/v1/ai/todo-extract/route.ts
 app/api/v1/ai/tools/execute/route.ts
 app/api/v1/ai/tools/route.ts
 app/api/v1/ai/translate/route.ts
-app/api/v1/ai/usage/dashboard/route.ts
 app/api/v1/ai/usage/limits/route.ts
 app/api/v1/ai/usage/logs/route.ts
-app/api/v1/ai/usage/stats/route.ts
 app/api/v1/ai/voice/command/[id]/route.ts
 app/api/v1/ai/voice/command/route.ts
 app/api/v1/ai/voice/history/route.ts

@@ -2242,6 +2242,8 @@ model AiUsageLog {
   outputTokens  Int      @default(0) @map("output_tokens")
   totalTokens   Int      @default(0) @map("total_tokens")
   cost          Float    @default(0)    // 成本（美元）
+  /// 是否有定价依据。false = unpriced：cost 记 0，进入统计但不计入成本。
+  costPriced    Boolean  @default(true) @map("cost_priced")
   durationMs    Int      @default(0) @map("duration_ms") // 耗时（毫秒）
   success       Boolean  @default(true)
   createdAt     DateTime @default(now()) @db.Timestamptz @map("created_at")

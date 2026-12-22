@@ -255,8 +255,8 @@ export interface FeatureColumn {
 export const FEATURE_COLUMNS: FeatureColumn[] = [
   {
     icon: "GitBranch",
-    title: "结论自动落位",
-    body: "讨论结论一键固化为决策记录，版本留痕、双向回链任务，不再手动搬运",
+    title: "从委托到决策执行",
+    body: "一次委托产出决策文档、指派任务与站内通知；执行台账可追溯、可纠偏、可整笔回滚",
   },
   {
     icon: "KanbanSquare",

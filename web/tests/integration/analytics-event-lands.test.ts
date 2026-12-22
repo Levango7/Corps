@@ -24,6 +24,15 @@ interface OverviewData {
   topEvents: Array<{ name: string; count: number }>;
   totalEvents: number;
   coreActiveUsers: number;
+  execution: {
+    done: number;
+    failed: number;
+    corrected: number;
+    rolledBack: number;
+    successRate: number;
+    rollbackRate: number;
+  };
+  firstValue: { samples: number; medianMinutes: number | null; p90Minutes: number | null };
 }
 
 async function overview(token: string, wid: string): Promise<OverviewData> {
@@ -75,6 +84,17 @@ describe("埋点端到端：事件从 API 落库并被分析概览读到", () =>
     // 没有这条，上面的"看见 create_comment"可能只是概览把所有名字都算了一遍。
     expect(countOf(after, "register_success"), "对照组失效：概览读不到 register_success").toBe(1);
     expect(after.topEvents.length, "对照组失效：topEvents 为空集不许判绿").toBeGreaterThan(0);
+    // 新工作区尚无决策执行事件：概览必须带出 execution 字段且四项计数为 0。
+    // 非零路径与比率由 tests/unit/analytics-execution.test.ts 覆盖。
+    expect(after.execution).toEqual({
+      done: 0,
+      failed: 0,
+      corrected: 0,
+      rolledBack: 0,
+      successRate: 0,
+      rollbackRate: 0,
+    });
+    expect(after.firstValue).toEqual({ samples: 0, medianMinutes: null, p90Minutes: null });
 
     // 粗判：读路径确实把 CORE_EVENTS 纳入了严格活跃口径。
     // 口径如实说明——本用例里同一个用户还建过任务（create_task 也是 CORE_EVENTS），

@@ -12,7 +12,7 @@
 // - 批量执行（executeAiActions）在单个事务内顺序执行，任一操作抛异常则整体回滚（原子性）
 // - 审计：RLS 已注入 user_id 作 DB 层审计，此处另用 console.info 记录 AI 操作日志便于追溯
 
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import type { Prisma } from "@prisma/client";
 import { runWithWorkspace } from "@/lib/auth";
 
@@ -114,6 +114,42 @@ export interface AiActionResult {
 }
 
 type Tx = Prisma.TransactionClient;
+
+/**
+ * 决策执行产物的确定性 UUID。
+ *
+ * 为什么不能只靠 `(workspaceId, delegationId)` 唯一键：业务事务提交成功后，若终态
+ * `completeAgentExecution` 失败，租约过期后 worker 会再次认领并重放同一 plan。没有
+ * 动作级幂等时，文档 / 任务 / 通知会被重复创建。这里用 `(executionId, actionIndex, type)`
+ * 生成稳定主键，重放时先找已有产物并直接返回（通知走 ON CONFLICT DO NOTHING），
+ * 从而不改表结构也能获得动作级幂等。
+ */
+export function executionArtifactId(
+  executionId: string,
+  actionIndex: number,
+  actionType: AiAction["type"],
+): string {
+  const hex = createHash("sha256")
+    .update(`corps:execution-artifact:v1:${executionId}:${actionIndex}:${actionType}`)
+    .digest("hex")
+    .slice(0, 32)
+    .split("");
+  // 固定为 name-based UUID 形状（version 5、RFC 4122 variant），不依赖外部库。
+  hex[12] = "5";
+  hex[16] = ((Number.parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  const value = hex.join("");
+  return `${value.slice(0, 8)}-${value.slice(8, 12)}-${value.slice(12, 16)}-${value.slice(16, 20)}-${value.slice(20, 32)}`;
+}
+
+/** 只有 worker 已认领的决策执行有稳定的动作索引；普通建议通道返回 null，保持原行为。 */
+function executionActionArtifactId(
+  binding: AiWriteBinding | undefined,
+  actionIndex: number | undefined,
+  actionType: AiAction["type"],
+): string | null {
+  if (!binding || !("executionId" in binding) || actionIndex === undefined) return null;
+  return executionArtifactId(binding.executionId, actionIndex, actionType);
+}
 
 /**
  * 写动作锚点校验（在同一个 RLS 事务内做，纵深防御不依赖调用方）。
@@ -227,9 +263,9 @@ export async function executeAiActions(
       wid,
       async (tx) => {
         const results: AiActionResult[] = [];
-        for (const action of actions) {
+        for (const [actionIndex, action] of actions.entries()) {
           // executeAction 抛异常会传播出去，使整个事务回滚（原子性保证）
-          const result = await executeAction(tx, wid, userId, action, binding);
+          const result = await executeAction(tx, wid, userId, action, binding, actionIndex);
           results.push(result);
         }
         return results;
@@ -257,8 +293,8 @@ export async function executeAiActionsStrict(
     wid,
     async (tx) => {
       const results: AiActionResult[] = [];
-      for (const action of actions) {
-        const result = await executeAction(tx, wid, userId, action, binding);
+      for (const [actionIndex, action] of actions.entries()) {
+        const result = await executeAction(tx, wid, userId, action, binding, actionIndex);
         if (!result.success) throw new Error(result.error ?? "execution action failed");
         results.push(result);
       }
@@ -275,6 +311,7 @@ async function executeAction(
   userId: string,
   action: AiAction,
   binding?: AiWriteBinding,
+  actionIndex?: number,
 ): Promise<AiActionResult> {
   // 决策/执行锚点闸口（2026-12-02）：会写业务对象的动作必须挂在一条已存在的决策，
   // 或一条 worker 已认领的 agent_execution 下。
@@ -288,8 +325,20 @@ async function executeAction(
       return { success: false, error: anchor.error };
     }
   }
+  const artifactId = executionActionArtifactId(binding, actionIndex, action.type);
   switch (action.type) {
     case "createTask": {
+      if (artifactId) {
+        const existing = await tx.task.findFirst({
+          where: { id: artifactId, workspaceId: wid },
+        });
+        if (existing) {
+          console.info(
+            `[ai-executor] createTask idempotent replay: id=${existing.id} anchor=${bindingLabel(binding)}`,
+          );
+          return { success: true, result: existing };
+        }
+      }
       // 白名单校验 priority 枚举值，防止非法值写入
       const validPriorities = ["low", "medium", "high", "urgent"];
       if (!validPriorities.includes(action.priority)) {
@@ -316,6 +365,7 @@ async function executeAction(
       // workspaceId / createdBy 由引擎强制设置，不接受外部传入（防越权写其他工作区）
       const created = await tx.task.create({
         data: {
+          ...(artifactId ? { id: artifactId } : {}),
           workspaceId: wid,
           title: action.title,
           description: action.description,
@@ -348,6 +398,27 @@ async function executeAction(
       // "通知归属人"（即接收人），entityId 在 ai_notify 场景下无其他业务实体可关联，
       // 故借用目标用户 ID 使前端能通过 entityId 反查通知来源用户。
       // 若未来 Notification 模型新增专用 sourceUserId 字段，应迁移至此字段。
+      if (artifactId) {
+        // 通知的 SELECT 策略只允许接收者看自己的行；worker 不是接收者时不能先查后插。
+        // 用确定性主键 + skipDuplicates 让重放安全地 no-op，同时不需要放宽 RLS。
+        const inserted = await tx.notification.createMany({
+          data: [
+            {
+              id: artifactId,
+              userId: action.userId,
+              workspaceId: wid,
+              type: "ai_notify",
+              entityId: action.userId,
+              entityTitle: action.message.slice(0, 255),
+            },
+          ],
+          skipDuplicates: true,
+        });
+        console.info(
+          `[ai-executor] notify: id=${artifactId} created=${inserted.count} to=${action.userId} wid=${wid} anchor=${bindingLabel(binding)}`,
+        );
+        return { success: true, result: { id: artifactId } };
+      }
       const created = await tx.notification.create({
         data: {
           userId: action.userId,
@@ -365,6 +436,17 @@ async function executeAction(
     }
 
     case "createDocument": {
+      if (artifactId) {
+        const existing = await tx.document.findFirst({
+          where: { id: artifactId, workspaceId: wid },
+        });
+        if (existing) {
+          console.info(
+            `[ai-executor] createDocument idempotent replay: id=${existing.id} anchor=${bindingLabel(binding)}`,
+          );
+          return { success: true, result: existing };
+        }
+      }
       // workspaceId 由引擎强制设置，不接受外部传入（防越权写其他工作区）
       // authorId：若外部传入，须校验为当前工作区成员（纵深防御，与 notify/scheduleMeeting 一致）；
       // 未传入则默认取当前用户（操作发起人），此时无需校验。
@@ -380,6 +462,7 @@ async function executeAction(
       }
       const created = await tx.document.create({
         data: {
+          ...(artifactId ? { id: artifactId } : {}),
           workspaceId: wid,
           title: action.title,
           markdown: action.markdown,

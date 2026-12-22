@@ -32,6 +32,7 @@ function execution(
     plan: { summary: "决策", reasoning: "", actions: [] },
     results: null,
     humanNote: null,
+    corrections: [],
     createdAt: now,
     finishedAt: now,
     ...overrides,
@@ -70,6 +71,25 @@ describe("decision cockpit overview", () => {
       delegationId: "weekly-2026-11-30",
       createdAt: new Date("2026-12-01T08:00:00.000Z"),
       humanNote: "下周复核预算",
+      corrections: [
+        {
+          id: "correction-1",
+          at: now.toISOString(),
+          by: "u-1",
+          byName: "张三",
+          taskId: "t-done",
+          taskTitle: "已完成任务",
+          action: "reschedule",
+          reason: "调整截止日",
+          from: { assigneeId: null, assigneeName: null, dueDate: null, status: "todo" },
+          to: {
+            assigneeId: null,
+            assigneeName: null,
+            dueDate: now.toISOString(),
+            status: "todo",
+          },
+        },
+      ],
       plan: {
         summary: "本周预算决策",
         reasoning: "",
@@ -155,7 +175,15 @@ describe("decision cockpit overview", () => {
       rolledBack: 1,
       pending: 1,
       weekly: 4,
+      corrected: 1,
+      correctedDone: 1,
+      correctionRate: 50,
+      successRate: 50,
+      rollbackRate: 33,
       truncated: false,
+      followUpAttempts: 0,
+      followUpHits: 0,
+      followUpRate: null,
     });
     expect(overview.tasks).toEqual({
       tasks: 3,
@@ -175,6 +203,9 @@ describe("decision cockpit overview", () => {
       blocked: 0,
       unassigned: 0,
       completionRate: 100,
+      followUpAttempts: 0,
+      followUpHits: 0,
+      followUpRate: null,
     });
     expect(overview.weeks.find((week) => week.week === "2026-11-23")?.executions).toBe(3);
     expect(overview.attention.map((item) => item.reason)).toEqual(["blocked", "overdue"]);
@@ -205,6 +236,24 @@ describe("decision cockpit overview", () => {
         .every((week) => week.executions === 0),
     ).toBe(true);
     expect(overview.attention).toEqual([]);
+  });
+
+  it("人工纠偏率只以 done 为分母，rolled_back / dead_letter 的纠偏不算分子", () => {
+    const corrections = executions[0]!.corrections;
+    const overview = buildExecutionOverview({
+      executions: [
+        execution({ id: "done-plain" }),
+        execution({ id: "done-corrected", corrections }),
+        execution({ id: "dead-corrected", status: "dead_letter", corrections }),
+        execution({ id: "rolled-corrected", status: "rolled_back", corrections }),
+      ],
+      tasks: [],
+      members: [],
+      now,
+    });
+    expect(overview.totals.corrected).toBe(3);
+    expect(overview.totals.correctedDone).toBe(1);
+    expect(overview.totals.correctionRate).toBe(50);
   });
 
   it("畸形 plan/results 与超限 attention 不抛错", () => {
@@ -265,5 +314,79 @@ describe("decision cockpit overview", () => {
     });
     expect(overview.attention).toHaveLength(1);
     expect(overview.tasks.tasks).toBe(2);
+  });
+
+  it("周回访覆盖率只统计带服务端标记的周决策，旧记录与畸形标记不进分母", () => {
+    const weekly = (
+      id: string,
+      delegationId: string,
+      marker: unknown,
+      createdAt = new Date("2026-12-01T08:00:00.000Z"),
+    ) =>
+      execution({
+        id,
+        delegationId,
+        createdAt,
+        plan: { summary: id, reasoning: "", actions: [], ...(marker as object) },
+      });
+    const overview = buildExecutionOverview({
+      executions: [
+        weekly("hit", "weekly-2026-11-30", {
+          followUpWeek: "weekly-2026-11-23",
+          followUpHit: true,
+        }),
+        weekly("miss", "weekly-2026-11-30", {
+          followUpWeek: "weekly-2026-11-23",
+          followUpHit: false,
+        }),
+        weekly(
+          "last-week",
+          "weekly-2026-11-23",
+          { followUpWeek: "weekly-2026-11-16", followUpHit: true },
+          new Date("2026-11-24T08:00:00.000Z"),
+        ),
+        // 升级前的旧记录：没有标记，不进分母，也不应被当成 miss。
+        weekly("legacy", "weekly-2026-11-30", {}),
+        // 非周决策即使带了同名字段也不计入。
+        weekly("ordinary", "deleg-ordinary", {
+          followUpWeek: "weekly-2026-11-23",
+          followUpHit: true,
+        }),
+        weekly("bad-week", "weekly-2026-11-30", {
+          followUpWeek: "上周",
+          followUpHit: true,
+        }),
+        weekly("bad-hit", "weekly-2026-11-30", {
+          followUpWeek: "weekly-2026-11-23",
+          followUpHit: "yes",
+        }),
+      ],
+      tasks: [],
+      members: [],
+      now,
+    });
+
+    expect(overview.totals.followUpAttempts).toBe(3);
+    expect(overview.totals.followUpHits).toBe(2);
+    expect(overview.totals.followUpRate).toBe(67);
+    const current = overview.weeks.find((week) => week.week === "2026-11-30");
+    expect(current).toMatchObject({ followUpAttempts: 2, followUpHits: 1, followUpRate: 50 });
+    const previous = overview.weeks.find((week) => week.week === "2026-11-23");
+    expect(previous).toMatchObject({ followUpAttempts: 1, followUpHits: 1, followUpRate: 100 });
+    expect(overview.weeks.find((week) => week.week === "2026-11-16")).toMatchObject({
+      followUpAttempts: 0,
+      followUpHits: 0,
+      followUpRate: null,
+    });
+  });
+
+  it("没有周回访样本时覆盖率为 null（不是 0%）", () => {
+    const overview = buildExecutionOverview({ executions: [], tasks: [], members: [], now });
+    expect(overview.totals).toMatchObject({
+      followUpAttempts: 0,
+      followUpHits: 0,
+      followUpRate: null,
+    });
+    expect(overview.weeks.every((week) => week.followUpRate === null)).toBe(true);
   });
 });

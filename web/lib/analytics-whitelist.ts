@@ -6,10 +6,11 @@
  *  - 客户端 dev 环境 warn 非法名（见 analytics.ts track()），生产环境仍由服务端静默丢弃。
  *  - 白名单追加 9 名与 SDK 改造同一 PR 合入，避免「事件已打、闸门未开」的静默丢弃窗口期。
  *
- * 计数：43 名（实测。原注释写 32，集合实际早已是 34 —— 有两处新增没回写；
+ * 计数：47 名（实测。原注释写 32，集合实际早已是 34 —— 有两处新增没回写；
  * P1-C 再 +3：workspace_create / decision_landed / export_pdf；
  * #48 再 +3：decision_reviewed / ai_extract_started / ai_extract_failed；
- * P1 公文 A1 再 +3：gov_doc_created / gov_doc_signed / gov_doc_exchanged。
+ * P1 公文 A1 再 +3：gov_doc_created / gov_doc_signed / gov_doc_exchanged；
+ * 决策执行 2026-12-20 再 +4：done / failed / corrected / rolled_back。
  * 该数字由 tests/unit/analytics-event-contract.test.ts 断言，不再靠人记得改。）
  */
 export const ALLOWED_EVENT_NAMES: ReadonlySet<string> = new Set([
@@ -89,4 +90,11 @@ export const ALLOWED_EVENT_NAMES: ReadonlySet<string> = new Set([
   "gov_doc_created",
   "gov_doc_signed",
   "gov_doc_exchanged",
+  // ─── AI 决策执行主线的楔子指标（2026-12-20）───
+  // done / failed 只在终态打点；failed 仅指进入 dead_letter 的终态，瞬时重试失败不重复计数。
+  // corrected / rolled_back 由纠偏 / 回滚成功提交后的路由打点；与 agent_executions 表互为校验。
+  "decision_execution_done",
+  "decision_execution_failed",
+  "decision_execution_corrected",
+  "decision_execution_rolled_back",
 ]);

@@ -40,13 +40,27 @@ interface UsageDashboardProps {
 
 /** 仪表盘数据（对应 GET /api/v1/ai/usage/dashboard 返回） */
 interface DashboardData {
-  today: { calls: number; tokens: number; cost: number };
-  month: { calls: number; tokens: number; cost: number };
+  today: {
+    calls: number;
+    tokens: number;
+    cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
+  };
+  month: {
+    calls: number;
+    tokens: number;
+    cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
+  };
   topCapabilities: Array<{
     capability: string;
     calls: number;
     tokens: number;
     cost: number;
+    unpricedCalls: number;
+    unpricedTokens: number;
   }>;
   recentLogs: Array<{
     id: string;
@@ -56,6 +70,8 @@ interface DashboardData {
     outputTokens: number;
     totalTokens: number;
     cost: number;
+    /** false = 模型未定价：cost 为 0，不计入成本 */
+    costPriced: boolean;
     durationMs: number;
     success: boolean;
     createdAt: string;
@@ -200,6 +216,14 @@ export function UsageDashboard({ wid }: UsageDashboardProps) {
             <StatRow label={t("calls")} value={String(data.today.calls)} />
             <StatRow label={t("tokens")} value={formatTokens(data.today.tokens)} />
             <StatRow label={t("cost")} value={formatCost(data.today.cost)} />
+            {data.today.unpricedCalls > 0 && (
+              <p className="text-[length:var(--text-xs)] text-[var(--muted)]">
+                {t("unpricedSummary", {
+                  calls: data.today.unpricedCalls,
+                  tokens: formatTokens(data.today.unpricedTokens),
+                })}
+              </p>
+            )}
           </div>
         </div>
 
@@ -215,9 +239,21 @@ export function UsageDashboard({ wid }: UsageDashboardProps) {
             <StatRow label={t("calls")} value={String(data.month.calls)} />
             <StatRow label={t("tokens")} value={formatTokens(data.month.tokens)} />
             <StatRow label={t("cost")} value={formatCost(data.month.cost)} />
+            {data.month.unpricedCalls > 0 && (
+              <p className="text-[length:var(--text-xs)] text-[var(--muted)]">
+                {t("unpricedSummary", {
+                  calls: data.month.unpricedCalls,
+                  tokens: formatTokens(data.month.unpricedTokens),
+                })}
+              </p>
+            )}
           </div>
         </div>
       </section>
+
+      {data.month.unpricedCalls > 0 && (
+        <p className="text-[length:var(--text-xs)] text-[var(--muted)]">{t("unpricedHint")}</p>
+      )}
 
       {/* 限额提示：超限时给出可读原因，但不阻断任何 AI 调用（产品决定：提示即可） */}
       {data.quota && !data.quota.ok && (
@@ -289,6 +325,11 @@ export function UsageDashboard({ wid }: UsageDashboardProps) {
                     <Coins size={16} className="text-[var(--muted)]" />
                     {formatCost(cap.cost)}
                   </span>
+                  {cap.unpricedCalls > 0 && (
+                    <span className="text-[var(--muted)]">
+                      {t("unpricedCapability", { calls: cap.unpricedCalls })}
+                    </span>
+                  )}
                 </div>
               </div>
             ))}
@@ -322,6 +363,11 @@ export function UsageDashboard({ wid }: UsageDashboardProps) {
                     <XCircle size={16} className="text-[var(--danger)]" aria-label={t("failed")} />
                   )}
                   <span className="text-[var(--fg)]">{log.capability}</span>
+                  {log.costPriced === false && (
+                    <span className="rounded-[var(--radius-sm)] border border-[var(--border)] px-[var(--space-1)] text-[length:var(--text-xs)] text-[var(--muted)]">
+                      {t("unpricedLog")}
+                    </span>
+                  )}
                   <span className="text-[var(--muted)]">
                     {formatRelativeTime(log.createdAt, t)}
                   </span>
