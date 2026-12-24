@@ -214,4 +214,31 @@ describe("AgentExecutionPanel", () => {
       markdown: "exampleDocMarkdown",
     });
   });
+
+  it.each(["all", "list"] as const)(
+    "回滚 409：%s 视图在对应执行卡片内显示服务端解释，而不是顶部通用错误",
+    async (section) => {
+      const item = { ...base, status: "done" };
+      mocks.api.mockImplementation(async (path: string, init?: { method?: string }) => {
+        if (path.includes("/rollback") && init?.method === "POST") {
+          throw new Error(
+            "无法整笔撤销：后续任务在本次执行后被修改（如改派、改期或更改状态）。请到任务中手动处理。",
+          );
+        }
+        if (path.includes("/meeting-minutes")) return { items: [] };
+        if (path.includes("/documents")) return { items: [] };
+        return { items: [item] };
+      });
+      const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
+      try {
+        render(<AgentExecutionPanel wid="wid-1" section={section} />);
+        fireEvent.click(await screen.findByRole("button", { name: "rollback" }));
+        const alert = await screen.findByRole("alert");
+        expect(alert).toHaveTextContent("无法整笔撤销：后续任务在本次执行后被修改");
+        expect(alert.closest("article")).not.toBeNull();
+      } finally {
+        confirmSpy.mockRestore();
+      }
+    },
+  );
 });

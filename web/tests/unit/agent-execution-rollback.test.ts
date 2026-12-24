@@ -124,6 +124,7 @@ describe("decision execution rollback", () => {
     mocks.documentFindFirst.mockResolvedValue(null);
     await expect(rollbackAgentExecution("wid-1", "execution-1", "user-1")).rejects.toMatchObject({
       status: 409,
+      reason: "document_changed",
     });
     expect(mocks.documentDeleteMany).not.toHaveBeenCalled();
     expect(mocks.taskDeleteMany).not.toHaveBeenCalled();
@@ -170,6 +171,7 @@ describe("decision execution rollback", () => {
     mocks.taskFindFirst.mockResolvedValue(null);
     await expect(rollbackAgentExecution("wid-1", "execution-1", "user-1")).rejects.toMatchObject({
       status: 409,
+      reason: "task_changed",
     });
     expect(mocks.documentDeleteMany).not.toHaveBeenCalled();
     expect(mocks.taskDeleteMany).not.toHaveBeenCalled();
@@ -181,6 +183,7 @@ describe("decision execution rollback", () => {
     mocks.documentFindFirst.mockResolvedValue(null);
     await expect(rollbackAgentExecution("wid-1", "execution-1", "user-1")).rejects.toMatchObject({
       status: 409,
+      reason: "document_changed",
     });
     expect(mocks.documentFindFirst).toHaveBeenCalledWith({
       where: expect.objectContaining({
@@ -208,6 +211,7 @@ describe("decision execution rollback", () => {
     mocks.notificationDeleteMany.mockResolvedValue({ count: 0 });
     await expect(rollbackAgentExecution("wid-1", "execution-1", "user-1")).rejects.toMatchObject({
       status: 409,
+      reason: "artifact_changed",
     });
     // 删除条件仍带完整 pristine 约束，而不是只按 id 删除。
     expect(mocks.notificationDeleteMany).toHaveBeenCalledWith({
