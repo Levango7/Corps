@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 /**
  * AI 使用量跟踪与成本估算单元测试（lib/ai/usage-tracker.ts）
@@ -27,7 +27,13 @@ vi.mock("@/lib/auth", () => ({
 }));
 
 import { prisma } from "@/lib/prisma";
-import { recordAiUsage, estimateCost } from "@/lib/ai/usage-tracker";
+import {
+  AI_MODEL_PRICING_ENV,
+  recordAiUsage,
+  estimateCost,
+  modelPricingTable,
+  parseModelPricing,
+} from "@/lib/ai/usage-tracker";
 
 const WORKSPACE_ID = "00000000-0000-4000-8000-000000000001";
 const USER_ID = "00000000-0000-4000-8000-000000000002";
@@ -116,6 +122,95 @@ describe("estimateCost - 边界", () => {
     expect(inputOnly ?? NaN).toBeCloseTo(0.28, 10);
     expect(outputOnly ?? NaN).toBeCloseTo(0.56, 10);
     expect(outputOnly ?? NaN).toBeGreaterThan(inputOnly ?? NaN);
+  });
+});
+
+describe("可配置价格表 AI_MODEL_PRICING", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("自定义模型：按 env 中的单价（美元/1M tokens）计价", () => {
+    vi.stubEnv(AI_MODEL_PRICING_ENV, JSON.stringify({ "qwen-max": { input: 1.2, output: 3.4 } }));
+    expect(estimateCost("qwen-max", 1_000_000, 1_000_000)).toBeCloseTo(4.6, 10);
+    expect(estimateCost("qwen-max", 500_000, 0)).toBeCloseTo(0.6, 10);
+  });
+
+  it("与内置表合并：同名覆盖；未被覆盖的内置模型保持默认；零价模型也是已定价（0 而非 null）", () => {
+    vi.stubEnv(
+      AI_MODEL_PRICING_ENV,
+      JSON.stringify({
+        "deepseek-chat": { input: 1, output: 2 },
+        "free-model": { input: 0, output: 0 },
+      }),
+    );
+    expect(estimateCost("deepseek-chat", 1_000_000, 1_000_000)).toBeCloseTo(3, 10);
+    expect(estimateCost("deepseek-reasoner", 1_000_000, 1_000_000)).toBeCloseTo(2.74, 10);
+    expect(estimateCost("free-model", 1_000_000, 1_000_000)).toBe(0);
+  });
+
+  it("既不在 env 也不在内置表里的模型仍返回 null（unpriced）", () => {
+    vi.stubEnv(AI_MODEL_PRICING_ENV, JSON.stringify({ "qwen-max": { input: 1, output: 1 } }));
+    expect(estimateCost("gpt-4", 1_000_000, 1_000_000)).toBeNull();
+  });
+
+  it("非法 JSON / 非对象 / 非法条目：记 warn 并忽略，不抛错也不产出 NaN 成本", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      vi.stubEnv(AI_MODEL_PRICING_ENV, "{not-json");
+      expect(estimateCost("deepseek-chat", 1_000_000, 0)).toBeCloseTo(0.14, 10);
+
+      vi.stubEnv(AI_MODEL_PRICING_ENV, JSON.stringify(["x"]));
+      expect(estimateCost("deepseek-chat", 1_000_000, 0)).toBeCloseTo(0.14, 10);
+
+      vi.stubEnv(
+        AI_MODEL_PRICING_ENV,
+        JSON.stringify({
+          "bad-neg": { input: -1, output: 2 },
+          "bad-string": { input: "0.5", output: 1 },
+          "bad-missing": { input: 1 },
+          "": { input: 1, output: 1 },
+          good: { input: 2, output: 4 },
+        }),
+      );
+      expect(estimateCost("bad-neg", 1_000_000, 0)).toBeNull();
+      expect(estimateCost("bad-string", 1_000_000, 0)).toBeNull();
+      expect(estimateCost("bad-missing", 1_000_000, 0)).toBeNull();
+      expect(estimateCost("good", 1_000_000, 1_000_000)).toBeCloseTo(6, 10);
+      expect(warn).toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("parseModelPricing / modelPricingTable：空 env 仅返回内置表；条目值被规范化为 {input, output}", () => {
+    expect(parseModelPricing("")).toEqual({
+      "deepseek-chat": { input: 0.14, output: 0.28 },
+      "deepseek-reasoner": { input: 0.55, output: 2.19 },
+    });
+    vi.stubEnv(
+      AI_MODEL_PRICING_ENV,
+      JSON.stringify({ " a/b ": { input: 1, output: 2, extra: 9 } }),
+    );
+    expect(modelPricingTable()["a/b"]).toEqual({ input: 1, output: 2 });
+  });
+
+  it("recordAiUsage：自定义模型按 env 价格落库且 costPriced=true", async () => {
+    vi.stubEnv(AI_MODEL_PRICING_ENV, JSON.stringify({ "qwen-max": { input: 1, output: 2 } }));
+    vi.mocked(prisma.aiUsageLog.create).mockResolvedValue({} as never);
+    await recordAiUsage({
+      workspaceId: WORKSPACE_ID,
+      userId: USER_ID,
+      capability: "knowledge-qa",
+      model: "qwen-max",
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      durationMs: 100,
+      success: true,
+    });
+    const arg = vi.mocked(prisma.aiUsageLog.create).mock.calls[0][0];
+    expect(arg.data.cost).toBeCloseTo(2, 10);
+    expect(arg.data.costPriced).toBe(true);
   });
 });
 

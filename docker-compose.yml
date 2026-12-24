@@ -201,6 +201,9 @@ services:
       DEEPSEEK_REASONER_MODEL: ${DEEPSEEK_REASONER_MODEL:-deepseek-reasoner}
       OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
       OPENAI_REASONER_MODEL: ${OPENAI_REASONER_MODEL:-o3-mini}
+      # 可选：模型价格表覆盖/扩展（JSON，美元/1M tokens；与内置 DeepSeek 默认价合并、
+      # 同名覆盖）。私有网关/国产模型配置后成本才计入已定价统计；留空=仅内置价。
+      AI_MODEL_PRICING: ${AI_MODEL_PRICING:-}
       # 前门「一键进入演示」：默认关闭。开启需同时配置 DEMO_EMAIL / DEMO_PASSWORD /
       # DEMO_WORKSPACE_ID；凭据只在服务端读取，不下发前端。
       DEMO_LOGIN_ENABLED: ${DEMO_LOGIN_ENABLED:-false}
