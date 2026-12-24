@@ -296,6 +296,7 @@ describeDb("决策执行 stub-provider E2E（真库）", () => {
     const beforeBlocked = await counts();
     await expect(rollbackAgentExecution(wid, firstId, ownerId)).rejects.toMatchObject({
       status: 409,
+      reason: "task_changed",
     });
     expect(await counts()).toEqual(beforeBlocked);
 

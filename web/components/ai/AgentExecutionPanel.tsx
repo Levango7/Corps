@@ -120,6 +120,8 @@ export default function AgentExecutionPanel({
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [rollbackId, setRollbackId] = useState<string | null>(null);
+  /** 撤销被拒（如产物已被改派/编辑）：错误显示在对应执行卡片上，而不是页面级加载错误 */
+  const [rollbackError, setRollbackError] = useState<{ id: string; message: string } | null>(null);
   const [exampleMode, setExampleMode] = useState(false);
   const [exampleReady, setExampleReady] = useState(false);
   const [exampleBusy, setExampleBusy] = useState(false);
@@ -284,6 +286,7 @@ export default function AgentExecutionPanel({
   async function handleRollback(item: ExecutionItem) {
     if (rollbackId || !window.confirm(t("rollbackConfirm"))) return;
     setRollbackId(item.id);
+    setRollbackError(null);
     setError("");
     try {
       const updated = await api<ExecutionItem>(
@@ -293,8 +296,9 @@ export default function AgentExecutionPanel({
       setItems((current) =>
         (current ?? []).map((candidate) => (candidate.id === updated.id ? updated : candidate)),
       );
+      setRollbackError(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : t("error"));
+      setRollbackError({ id: item.id, message: e instanceof Error ? e.message : t("error") });
     } finally {
       setRollbackId(null);
     }
@@ -559,6 +563,14 @@ export default function AgentExecutionPanel({
                       </button>
                     )}
                   </div>
+                  {rollbackError?.id === item.id && (
+                    <p
+                      role="alert"
+                      className="mt-2 text-[length:var(--text-xs)] text-[var(--danger-fg)]"
+                    >
+                      {rollbackError.message}
+                    </p>
+                  )}
                 </article>
               ))}
             </div>
@@ -638,6 +650,14 @@ export default function AgentExecutionPanel({
                       </button>
                     )}
                   </div>
+                  {rollbackError?.id === item.id && (
+                    <p
+                      role="alert"
+                      className="mt-2 text-[length:var(--text-sm)] text-[var(--danger-fg)]"
+                    >
+                      {rollbackError.message}
+                    </p>
+                  )}
                 </article>
               ))}
             </div>

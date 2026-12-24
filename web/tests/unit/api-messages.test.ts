@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { API_MESSAGES, apiLocale, apiMsg, type ApiMsgKey } from "@/lib/api-messages";
+import {
+  API_MESSAGES,
+  apiLocale,
+  apiMsg,
+  rollbackReasonMsgKey,
+  type ApiMsgKey,
+} from "@/lib/api-messages";
 
 // Mock NextRequest
 function mockReq(opts: {
@@ -97,5 +103,37 @@ describe("apiMsg - 取文案", () => {
   it("默认 locale（zh）返回中文文案", () => {
     const req = mockReq({});
     expect(apiMsg(req, "unauthorized")).toBe("未授权");
+  });
+});
+
+describe("rollbackReasonMsgKey - 撤销冲突原因映射", () => {
+  it("把 409 业务冲突原因映射到对应的双语文案键", () => {
+    expect(rollbackReasonMsgKey("not_reversible")).toBe("rollbackNotReversible");
+    expect(rollbackReasonMsgKey("document_changed")).toBe("rollbackDocumentChanged");
+    expect(rollbackReasonMsgKey("task_changed")).toBe("rollbackTaskChanged");
+    expect(rollbackReasonMsgKey("notification_changed")).toBe("rollbackNotificationChanged");
+    expect(rollbackReasonMsgKey("artifact_changed")).toBe("rollbackArtifactChanged");
+  });
+
+  it("未知原因、内部原因或空值返回 null（路由回退到原始错误信息）", () => {
+    expect(rollbackReasonMsgKey("result_mismatch")).toBeNull();
+    expect(rollbackReasonMsgKey("whatever")).toBeNull();
+    expect(rollbackReasonMsgKey(undefined)).toBeNull();
+  });
+
+  it("映射到的文案均为双语非空且告知用户无法整笔撤销", () => {
+    for (const reason of [
+      "not_reversible",
+      "document_changed",
+      "task_changed",
+      "notification_changed",
+      "artifact_changed",
+    ]) {
+      const key = rollbackReasonMsgKey(reason);
+      expect(key).not.toBeNull();
+      const entry = API_MESSAGES[key!];
+      expect(entry.zh).toContain("无法整笔撤销");
+      expect(entry.en).toContain("Cannot roll back");
+    }
   });
 });

@@ -2,10 +2,24 @@ import type { Prisma } from "@prisma/client";
 import { runWithAuthOpTx, runWithWorkspace } from "@/lib/auth";
 import type { AiAction, AiActionResult } from "@/lib/ai/executor";
 
+/** 撤销失败的结构化原因：路由据此把冲突解释成用户可读的双语文案。 */
+export type ExecutionRollbackReason =
+  | "missing_artifact"
+  | "not_found"
+  | "forbidden"
+  | "not_reversible"
+  | "result_mismatch"
+  | "document_changed"
+  | "task_changed"
+  | "notification_changed"
+  | "artifact_changed"
+  | "disallowed_action";
+
 export class ExecutionRollbackError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly reason?: ExecutionRollbackReason,
   ) {
     super(message);
     this.name = "ExecutionRollbackError";
@@ -24,11 +38,19 @@ export interface RollbackOptions {
 
 function idOf(result: AiActionResult): string {
   if (!result.success || !result.result || typeof result.result !== "object") {
-    throw new ExecutionRollbackError(500, "execution result has no artifact id");
+    throw new ExecutionRollbackError(
+      500,
+      "execution result has no artifact id",
+      "missing_artifact",
+    );
   }
   const id = (result.result as { id?: unknown }).id;
   if (typeof id !== "string" || !id) {
-    throw new ExecutionRollbackError(500, "execution result has no artifact id");
+    throw new ExecutionRollbackError(
+      500,
+      "execution result has no artifact id",
+      "missing_artifact",
+    );
   }
   return id;
 }
@@ -114,21 +136,30 @@ export async function rollbackAgentExecution(
       const execution = await tx.agentExecution.findFirst({
         where: { id, workspaceId: wid },
       });
-      if (!execution) throw new ExecutionRollbackError(404, "execution not found");
+      if (!execution) throw new ExecutionRollbackError(404, "execution not found", "not_found");
       if (execution.actorId !== actorId && !options.allowProxy) {
         throw new ExecutionRollbackError(
           403,
           "rolling back another member's execution requires proxy permission",
+          "forbidden",
         );
       }
       if (execution.status !== "done") {
-        throw new ExecutionRollbackError(409, "execution is not reversible in its current state");
+        throw new ExecutionRollbackError(
+          409,
+          "execution is not reversible in its current state",
+          "not_reversible",
+        );
       }
       const plan = execution.plan as { actions: AiAction[] };
       const envelope = execution.results as { actions?: AiActionResult[] } | null;
       const results = envelope?.actions;
       if (!results || results.length !== plan.actions.length) {
-        throw new ExecutionRollbackError(500, "execution results do not match the plan");
+        throw new ExecutionRollbackError(
+          500,
+          "execution results do not match the plan",
+          "result_mismatch",
+        );
       }
 
       // 先全部预检，再删除；中途发现用户后续编辑不会留下半撤销状态。
@@ -150,7 +181,11 @@ export async function rollbackAgentExecution(
             select: { id: true },
           });
           if (!pristine)
-            throw new ExecutionRollbackError(409, "document was edited after execution");
+            throw new ExecutionRollbackError(
+              409,
+              "document was edited after execution",
+              "document_changed",
+            );
           deletes.push({ kind: "document", where });
         } else if (action.type === "createTask") {
           const where = {
@@ -162,7 +197,12 @@ export async function rollbackAgentExecution(
             where,
             select: { id: true },
           });
-          if (!pristine) throw new ExecutionRollbackError(409, "task was changed after execution");
+          if (!pristine)
+            throw new ExecutionRollbackError(
+              409,
+              "task was changed after execution",
+              "task_changed",
+            );
           deletes.push({ kind: "task", where });
         } else if (action.type === "notify") {
           const where = {
@@ -175,10 +215,18 @@ export async function rollbackAgentExecution(
             select: { id: true },
           });
           if (!pristine)
-            throw new ExecutionRollbackError(409, "notification was changed after execution");
+            throw new ExecutionRollbackError(
+              409,
+              "notification was changed after execution",
+              "notification_changed",
+            );
           deletes.push({ kind: "notification", where });
         } else {
-          throw new ExecutionRollbackError(500, "execution plan contains a disallowed action");
+          throw new ExecutionRollbackError(
+            500,
+            "execution plan contains a disallowed action",
+            "disallowed_action",
+          );
         }
       }
 
@@ -193,7 +241,11 @@ export async function rollbackAgentExecution(
                 ? await tx2.task.deleteMany({ where: item.where })
                 : await tx2.notification.deleteMany({ where: item.where });
           if (deleted.count !== 1) {
-            throw new ExecutionRollbackError(409, "artifact changed during rollback");
+            throw new ExecutionRollbackError(
+              409,
+              "artifact changed during rollback",
+              "artifact_changed",
+            );
           }
         }
         return tx2.agentExecution.update({

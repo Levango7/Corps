@@ -4,7 +4,7 @@ import { getUserId, unauthorizedResponse } from "@/lib/ai/shared";
 import { getWorkspaceContextV2, runWithWorkspace } from "@/lib/auth";
 import { authFailure } from "@/lib/auth-response";
 import { requirePermission } from "@/lib/permissions";
-import { apiMsg } from "@/lib/api-messages";
+import { apiMsg, rollbackReasonMsgKey } from "@/lib/api-messages";
 import { withRed } from "@/lib/red-metrics";
 import { trackServerEvent } from "@/lib/analytics-server";
 import { rollbackAgentExecution, ExecutionRollbackError } from "@/lib/ai/execution/rollback";
@@ -79,8 +79,11 @@ async function postAgentExecutionRollback(
     return NextResponse.json({ code: 200, data, message: apiMsg(req, "ok") });
   } catch (error) {
     if (error instanceof ExecutionRollbackError) {
+      // 把「文档被改 / 任务被改派 / 通知被改 / 并发变更」等冲突翻译成用户能理解并
+      // 自行处理的双语文案；未知/内部原因保留原始 message。
+      const key = rollbackReasonMsgKey(error.reason);
       return NextResponse.json(
-        { code: error.status, message: error.message, data: null },
+        { code: error.status, message: key ? apiMsg(req, key) : error.message, data: null },
         { status: error.status },
       );
     }

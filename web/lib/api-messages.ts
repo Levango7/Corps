@@ -103,6 +103,26 @@ export const API_MESSAGES = {
     zh: "请填写纠偏原因",
     en: "A correction reason is required",
   },
+  rollbackNotReversible: {
+    zh: "无法整笔撤销：本次执行当前状态不支持撤销（可能已撤销或尚未完成）。",
+    en: "Cannot roll back: this execution is not in a reversible state (already rolled back or not finished).",
+  },
+  rollbackDocumentChanged: {
+    zh: "无法整笔撤销：决策文档在本次执行后被修改或发布。请到决策文档手动处理，或刷新后重试。",
+    en: "Cannot roll back: the decision document was edited or published after this execution. Please handle the document manually.",
+  },
+  rollbackTaskChanged: {
+    zh: "无法整笔撤销：后续任务在本次执行后被修改（如改派、改期或更改状态）。请到任务中手动处理。",
+    en: "Cannot roll back: a follow-up task was changed after this execution (e.g. reassigned, rescheduled, or status changed). Please handle the task manually.",
+  },
+  rollbackNotificationChanged: {
+    zh: "无法整笔撤销：本次通知在发出后被修改或删除。",
+    en: "Cannot roll back: a notification from this execution was changed or deleted.",
+  },
+  rollbackArtifactChanged: {
+    zh: "无法整笔撤销：撤销过程中产物发生并发变更，请刷新后重试或手动处理。",
+    en: "Cannot roll back: an artifact changed while rolling back. Refresh and retry, or handle it manually.",
+  },
   timerAlreadyRunning: {
     zh: "已有正在进行的计时，请先停止",
     en: "A timer is already running; please stop it first",
@@ -786,4 +806,25 @@ export function apiLocale(req: NextRequest): "zh" | "en" {
 /** 取指定 key 在请求语言下的 message 文案。 */
 export function apiMsg(req: NextRequest, key: ApiMsgKey): string {
   return API_MESSAGES[key][apiLocale(req)];
+}
+
+/**
+ * 撤销失败原因（`ExecutionRollbackError.reason`）→ 用户可读文案键。
+ *
+ * 只映射「用户能理解并自行处理」的业务冲突（409）；内部错误/未识别原因返回 null，
+ * 由路由回退到原始 error.message，避免把未知原因包装成误导性提示。
+ */
+const ROLLBACK_REASON_KEYS: Record<string, ApiMsgKey> = {
+  not_reversible: "rollbackNotReversible",
+  document_changed: "rollbackDocumentChanged",
+  task_changed: "rollbackTaskChanged",
+  notification_changed: "rollbackNotificationChanged",
+  artifact_changed: "rollbackArtifactChanged",
+};
+
+/** 撤销失败原因 → API 文案键；未知原因返回 null。 */
+export function rollbackReasonMsgKey(reason?: string): ApiMsgKey | null {
+  return reason && Object.hasOwn(ROLLBACK_REASON_KEYS, reason)
+    ? ROLLBACK_REASON_KEYS[reason]
+    : null;
 }
