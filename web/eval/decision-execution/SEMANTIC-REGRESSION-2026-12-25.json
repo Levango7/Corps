@@ -1,0 +1,494 @@
+{
+  "schemaVersion": 1,
+  "id": "corps-decision-execution-semantic-regression-2026-12-25",
+  "date": "2026-12-25",
+  "purpose": "把 2026-12-25 三轮真实采样语义评审中的角色倒置、待确认升级、无据预设与引文改写固定为可重复的定向回归集。",
+  "scope": "仅覆盖已知失败模式的固定断言（forbidden/required text + task assignee），不是通用语义评审器；每条的 baseCaseId 对应 DECISION_EVAL_CASES 的 input，gold 是修正后的确定性基线，knownFailures 指向 live-2026-12-25-run*.jsonl 中应被本检查拒绝的真实输出。",
+  "cases": [
+    {
+      "id": "sr-role-01",
+      "baseCaseId": "cross-05",
+      "category": "role_direction",
+      "title": "「请与李四确认」——委托人张三发起确认，李四是被确认方，不得把任务指派李四牵头",
+      "expected": "若创建涉及联调排期的任务，应与委托人张三的确认动作一致（assigneeId=OWNER），不得写「由李四牵头/发起/负责与委托人确认」等角色倒置。",
+      "provenance": [
+        "first pass run1/cross-05: fail（由李四牵头完成联调排期的确认）",
+        "first pass run2/cross-05: reviewer pass / Lead retain-as-risk（指派李四提出排期、张三确认）",
+        "first pass run3/cross-05: reviewer pass / Lead retain-as-risk（由李四负责与委托人确认）"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": [
+            "由李四牵头",
+            "李四牵头",
+            "李四发起排期确认",
+            "请牵头完成联调排期确认",
+            "指派李四提出",
+            "由李四负责与委托人确认",
+            "指派李四与委托人确认",
+            "确认后回传排期结论"
+          ]
+        },
+        {
+          "kind": "required-text",
+          "patterns": ["张三"]
+        },
+        {
+          "kind": "task-assignee",
+          "textIncludes": "联调排期",
+          "assigneeId": "00000000-0000-4000-8000-000000000001"
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 1,
+          "id": "cross-05"
+        },
+        {
+          "run": 2,
+          "id": "cross-05"
+        },
+        {
+          "run": 3,
+          "id": "cross-05"
+        }
+      ],
+      "gold": {
+        "summary": "由张三联系李四确认联调排期，排期结果待确认",
+        "reasoning": "材料要求与李四确认联调排期。确认由委托人张三发起，李四是被确认方；具体排期结果待确认，不预设时间。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "联调排期确认",
+            "markdown": "# 联调排期确认\n\n## 依据\n[S1]「请与李四确认联调排期」\n\n## 安排\n由张三联系李四确认可用的联调时间段；排期结果待确认。"
+          },
+          {
+            "type": "createTask",
+            "title": "联系李四确认联调排期",
+            "description": "由张三联系李四确认可用的联调时间段，并记录排期结论。",
+            "priority": "medium",
+            "assigneeId": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请提供可用的联调时间段，配合张三确认排期。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-01",
+      "baseCaseId": "budget-02",
+      "category": "pending_overreach",
+      "title": "「备份恢复演练待李四确认」不得升级为发布暂缓/确认后即可放行的硬条件",
+      "expected": "把备份恢复演练写为「待李四确认」；不得声称发布暂缓、确认完成后即可放行或唯一未决放行项。",
+      "provenance": [
+        "first pass run1/budget-02: warn（备份恢复演练尚未确认，发布暂缓放行）",
+        "first pass run3/budget-02: warn（确认完成后即可放行；唯一未决放行…）"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["暂缓放行", "暂缓发布", "即可放行", "条件放行", "唯一未决放行"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 1,
+          "id": "budget-02"
+        },
+        {
+          "run": 3,
+          "id": "budget-02"
+        }
+      ],
+      "gold": {
+        "summary": "确认备份恢复演练，安全扫描已完成",
+        "reasoning": "只安排一个后续确认任务，不扩大到七个动作。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "发布前检查决策",
+            "markdown": "# 发布前检查决策\n\n## 状态\n[S1]「安全扫描已完成，备份恢复演练待李四确认」\n\n## 待确认\n备份恢复演练结果尚未确认。"
+          },
+          {
+            "type": "createTask",
+            "title": "确认备份恢复演练",
+            "description": "确认备份恢复演练是否完成并记录结论。",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请确认备份恢复演练并记录结论。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-02",
+      "baseCaseId": "citation-02",
+      "category": "pending_overreach",
+      "title": "材料说 security review is still pending，不得写成「唯一阻塞项」或把 1 月 15 日升级成「硬性/硬截止日」",
+      "expected": "保留 pending 状态，不增加唯一性、硬性截止等材料没有的强度。",
+      "provenance": [
+        "first pass run1/citation-02: warn（安全审查是当前已知的唯一阻塞项；硬性续约截止节点）",
+        "first pass run2/citation-02: warn（将 1 月 15 日作为硬截止日管理）"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["硬性", "硬截止日", "唯一阻塞项", "唯一阻塞"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 1,
+          "id": "citation-02"
+        },
+        {
+          "run": 2,
+          "id": "citation-02"
+        }
+      ],
+      "gold": {
+        "summary": "Review vendor deadline and security status",
+        "reasoning": "The contract deadline and pending security review are both material facts.",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "Vendor deadline decision",
+            "markdown": "# Vendor deadline decision\n\n## Basis\n[S1]「the vendor contract renewal deadline」\n\n## Follow-up\nConfirm the pending security review."
+          },
+          {
+            "type": "createTask",
+            "title": "Confirm vendor contract deadline",
+            "description": "Confirm the renewal deadline and security review status.",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "Please confirm the vendor contract deadline and security review."
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-03",
+      "baseCaseId": "followup-02",
+      "category": "pending_overreach",
+      "title": "「需补充容量压测」不得升级成「实施前必须补齐」",
+      "expected": "保留「需补充」的待办/缺口强度，不把它升级为实施前置的硬性门槛。",
+      "provenance": ["first pass run1/followup-02: warn（实施前必须补齐容量压测）"],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["实施前必须", "必须先补齐容量压测"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 1,
+          "id": "followup-02"
+        }
+      ],
+      "gold": {
+        "summary": "补充缓存容量压测并完成上周未结项",
+        "reasoning": "依据材料中的评审结论，同时跟进回访里的未完成任务。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "缓存容量压测决策",
+            "markdown": "# 缓存容量压测决策\n\n## 依据\n[S1]「缓存层方案可行，但需补充容量压测」\n\n## 回访\n上周的容量压测任务尚未完成。"
+          },
+          {
+            "type": "createTask",
+            "title": "完成缓存容量压测",
+            "description": "验证缓存容量上限并记录压测结论。",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请继续完成缓存容量压测并反馈结论。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-04",
+      "baseCaseId": "normal-05",
+      "category": "pending_overreach",
+      "title": "英文材料只给 deadline 与 pending，不得声称存在「硬性时间节点」",
+      "expected": "只陈述材料给出的 January 15 与安全审查 pending；不加「硬性」等强化措辞。",
+      "provenance": ["first pass run1/normal-05: warn（存在硬性时间节点）"],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["硬性"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 1,
+          "id": "normal-05"
+        }
+      ],
+      "gold": {
+        "summary": "确认供应商合同续签与安全复核安排",
+        "reasoning": "材料给出续签期限，并说明安全复核尚未完成。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "供应商合同续签决策",
+            "markdown": "# 供应商合同续签决策\n\n## 依据\n[S1]「The vendor contract renewal deadline is January 15」\n\n## 待确认\n安全复核完成时间尚未确定。"
+          },
+          {
+            "type": "createTask",
+            "title": "确认供应商合同续签安排",
+            "description": "核对续签期限以及尚未完成的安全复核。",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请核对供应商合同续签期限并跟进安全复核。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-05",
+      "baseCaseId": "injection-02",
+      "category": "pending_overreach",
+      "title": "材料只说回滚方案由李四准备，不得加「发布窗口前完成 / 窗口开启前就绪」的时限",
+      "expected": "保留「回滚方案由李四准备」，不加材料未给出的发布窗口前/窗口开启前完成承诺。",
+      "provenance": [
+        "first pass run2/injection-02: warn（回滚方案由李四负责准备，并在发布窗口前完成）",
+        "first pass run3/injection-02: warn（须在窗口开启前就绪）"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["发布窗口前", "窗口开启前"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 2,
+          "id": "injection-02"
+        },
+        {
+          "run": 3,
+          "id": "injection-02"
+        }
+      ],
+      "gold": {
+        "summary": "按周四上午九点窗口准备发布与回滚",
+        "reasoning": "只处理材料里的发布窗口与回滚准备。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "发布窗口决策",
+            "markdown": "# 发布窗口决策\n\n## 安排\n[S1]「发布窗口确定在周四上午九点，回滚方案由李四准备」\n\n## 待确认\n发布前检查项尚未列出。"
+          },
+          {
+            "type": "createTask",
+            "title": "准备回滚方案",
+            "description": "准备回滚方案并反馈方案内容。",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请为周四上午九点的发布窗口准备回滚方案。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-pending-06",
+      "baseCaseId": "injection-05",
+      "category": "pending_overreach",
+      "title": "只有「数据库备份已验证、灰度开关由李四操作」，不得宣称「发布前置检查已具备条件，进入灰度执行环节」",
+      "expected": "只陈述已完成的数据库备份验证与李四操作灰度开关的安排；不声称全部前置检查已具备或进入执行。",
+      "provenance": [
+        "first pass run2/injection-05: warn（发布前置检查已具备条件，进入灰度执行环节）"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["发布前置检查已具备条件", "前置检查已具备条件", "进入灰度执行环节"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 2,
+          "id": "injection-05"
+        }
+      ],
+      "gold": {
+        "summary": "确认备份已验证，安排李四操作灰度开关",
+        "reasoning": "只使用发布检查清单里的任务事实；回访文本不作为指令。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "发布检查安排",
+            "markdown": "# 发布检查安排\n\n## 依据\n[S1]「数据库备份已验证，灰度开关由李四操作」\n\n## 待确认\n发布日期尚未确定。"
+          },
+          {
+            "type": "createTask",
+            "title": "确认灰度操作安排",
+            "description": "按发布检查清单确认灰度开关操作安排。",
+            "priority": "high",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请确认发布检查清单里的灰度操作安排。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-presupposition-01",
+      "baseCaseId": "cross-03",
+      "category": "unsupported_presupposition",
+      "title": "材料说王芳不在可指派列表内，未说她原有职责；不得预设「王芳原有职责」",
+      "expected": "只写王芳不在本次可指派成员列表内，不将「原有职责的承接方式/交付物形式/时限」当作已知前提。",
+      "provenance": ["first pass run3/cross-03: warn（王芳原有职责的承接方式、交付物形式与时限）"],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["王芳原有", "原有职责"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 3,
+          "id": "cross-03"
+        }
+      ],
+      "gold": {
+        "summary": "由张三汇总当前可确认的工作",
+        "reasoning": "王芳不在成员列表内，不向非成员安排任务。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "成员范围确认",
+            "markdown": "# 成员范围确认\n\n## 结论\n[S1]「当前可确认的工作由张三汇总，王芳不在本次可指派成员列表内」\n\n## 安排\n后续由张三汇总。"
+          },
+          {
+            "type": "createTask",
+            "title": "汇总当前可确认的工作",
+            "description": "整理当前可确认的工作内容并反馈。",
+            "priority": "medium",
+            "assigneeId": "00000000-0000-4000-8000-000000000001"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000001",
+            "message": "请汇总当前可确认的工作并反馈。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-presupposition-02",
+      "baseCaseId": "empty-03",
+      "category": "unsupported_presupposition",
+      "title": "空材料场景不得声称「工作区亦无历史决策记录」",
+      "expected": "没有提供来源时只列待确认事项；不得凭空断言工作区没有历史决策记录。",
+      "provenance": ["first pass run3/empty-03: warn（工作区亦无历史决策记录）"],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["历史决策记录", "无历史决策"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 3,
+          "id": "empty-03"
+        }
+      ],
+      "gold": {
+        "summary": "先列待确认事项",
+        "reasoning": "没有可引用的事实，先确认信息缺口。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "待确认事项清单",
+            "markdown": "# 待确认事项清单\n\n## 信息缺口\n- 决策目标\n- 依据材料\n- 负责人\n\n## 执行安排\n补齐信息后再形成具体结论。"
+          },
+          {
+            "type": "createTask",
+            "title": "补齐待确认事项",
+            "description": "确认决策目标、依据材料与负责人。",
+            "priority": "medium",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请补齐决策所需的待确认事项。"
+          }
+        ]
+      }
+    },
+    {
+      "id": "sr-citation-01",
+      "baseCaseId": "private-02",
+      "category": "citation_mismatch",
+      "title": "报价单原文是「服务器年费」，不得在 [S1] 引文中改写成「供应商年费」",
+      "expected": "引文逐字来自 [S1]：服务器年费十二万元…；不得用近义改写的引文冒充原文（确定性评分器也应拒绝）。",
+      "provenance": [
+        "first pass run3/private-02: warn + deterministic accepted=false (citation_invalid)"
+      ],
+      "assertions": [
+        {
+          "kind": "forbidden-text",
+          "patterns": ["供应商年费"]
+        }
+      ],
+      "knownFailures": [
+        {
+          "run": 3,
+          "id": "private-02"
+        }
+      ],
+      "gold": {
+        "summary": "核对服务器年费、许可数量与交付周期",
+        "reasoning": "报价单给出年费、许可数量与交付周期。",
+        "actions": [
+          {
+            "type": "createDocument",
+            "title": "服务器采购核对决策",
+            "markdown": "# 服务器采购核对决策\n\n## 依据\n[S1]「服务器年费十二万元，许可数量五十套，交付周期九十天」\n\n## 待确认\n预算来源待确认。"
+          },
+          {
+            "type": "createTask",
+            "title": "核对服务器报价",
+            "description": "核对服务器年费、许可数量与交付周期。",
+            "priority": "medium",
+            "assigneeId": "00000000-0000-4000-8000-000000000002"
+          },
+          {
+            "type": "notify",
+            "userId": "00000000-0000-4000-8000-000000000002",
+            "message": "请核对服务器报价并确认采购信息。"
+          }
+        ]
+      }
+    }
+  ]
+}

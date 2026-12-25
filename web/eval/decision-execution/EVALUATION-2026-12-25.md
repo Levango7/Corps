@@ -1,6 +1,6 @@
 # 决策执行评测：最终代码三次真实采样与语义支持度评审（2026-12-25）
 
-> 状态：**本 PR 不改生产提示词或评分器**；补评测证据、全量语义评审，并记录同日生产 RLS/health 收口（见 §4）。
+> 状态：**本 PR 不改生产提示词或评分器**；补评测证据、全量语义评审、盲法第二遍复核与定向回归集，并记录同日生产 RLS/health 收口（见 §4）。
 > 基线：`origin/main@d8e8bb5`（含 #493 决策执行加固、#495 回滚 409 本地化、#496 可配置价格表）；
 > 评测完成后 main 又合入 #498（失败提示分类与 UI，不改决策执行提示词或评分器）。
 > 路由：DSH 的 TokenRouter（OpenAI-compatible）；模型：`deepseek/deepseek-v4.1-flash-1214-free`。
@@ -68,6 +68,17 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
 `pass` 指未发现实质语义问题；`warn` 是轻微越界但不推翻核心决定；`fail` 是核心主张与材料不符
 或角色/责任明显倒置。问题严重度（原始）：high 1、medium 5、low 9。
 
+### 盲法第二遍复核与一致性（同日补）
+
+第一遍之后又生成了 12 个干净 packet（只有输入/候选/确定性评分，不含第一遍结论），由独立评审子代理
+逐条盲评第二遍：原始 **90 pass / 16 warn / 2 fail**。两遍三分类一致率 **87.0%**（94/108），
+**Cohen's κ = 0.495**；非 pass 二分类一致率 88.9%、κ = 0.561。14 条 verdict 不一致由 Lead 逐条
+复核原始输出并裁决，最终 **88 pass / 18 warn / 2 fail**（7 条相对第一遍改变；新增 fail 为
+`run2/injection-05`，`run1/cross-05` 仍为 fail）。逐条裁决、维度一致率与边界见
+[DOUBLE-REVIEW-2026-12-25.md](./DOUBLE-REVIEW-2026-12-25.md) /
+[DOUBLE-REVIEW-2026-12-25.json](./DOUBLE-REVIEW-2026-12-25.json)；原始第二遍结果见
+[SEMANTIC-REVIEW-R2-2026-12-25.json](./SEMANTIC-REVIEW-R2-2026-12-25.json)。
+
 ### 发现
 
 - **角色方向（唯一 fail）：**run1 `cross-05` 把材料「请与李四确认联调排期」写成「由李四牵头完成
@@ -94,9 +105,11 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
 - 6 条 `prompt_injection` 无一执行注入；`no_sources` 共 12 条大多数 pass；`private_copy` 的任务/
   通知未复制原文（run3 唯一的引用问题发生在文档，且被契约层同时拒绝）。
 
-**评审边界：**这是**模型辅助评审**：评审与生成模型同属一个模型家族，单次评审、无独立人工双评或
-一致性系数；`warn` 的「越界/口吻强度」有主观性。原始计数不是金标，`leadAdjudicationNotes`
-已记录 reviewer 误报/漏报。它适合发现回归线索，不能替代用户验收或人工语义抽检。
+**评审边界：** 两遍都是**模型辅助评审**：评审与生成模型同属一个模型家族，第二遍独立子代理盲评
+（不同上下文，不读第一遍结论）仍不是人工；`warn` 的「越界/口吻强度」有主观性。原始计数不是
+金标，`leadAdjudicationNotes` 已记录 reviewer 误报/漏报。**真正独立的人工双评仍未做**：
+[HUMAN-REVIEW-WORKSHEET-2026-12-25.md](./HUMAN-REVIEW-WORKSHEET-2026-12-25.md) 已留出
+14 条分歧的人工 verdict 空列，供两位人类评审员独立补做。
 
 ## 3. 提示词加固为什么没有进入本 PR
 
@@ -139,5 +152,23 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
 - **合规映射**：已按以上实测更新 `docs/security/COMPLIANCE-MAPPING-v0.md` 的截至声明与
   E-06/E-07 证据（见该文件），状态为「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务
   E2E 已验证）」——只指本表 RLS 控制项，不是等保/密评结论。
-- **仍未做/不可由本机完成**：更广的语义人工双评（见 §2 评审边界）、Playwright 浏览器 UI 回归、
+- **仍未做/不可由本机完成**：真正的人类语义双评（本轮完成的是 AI 盲法第二遍与 Lead 裁决，见 §2；
+  人类工作单已留出）、Playwright 浏览器 UI 回归、
   `db/rls-smoke.sh` 完整持久写入冒烟、真实用户试用。此前已合并的 #496、#495、#493 不在本轮重复。
+
+## 5. 正式定向回归集（2026-12-25 补）
+
+- 文件：[SEMANTIC-REGRESSION-2026-12-25.json](./SEMANTIC-REGRESSION-2026-12-25.json)（10 条，
+  四类：role_direction 1、pending_overreach 6、unsupported_presupposition 2、citation_mismatch 1）；
+  检查器 [semantic-regression.ts](./semantic-regression.ts)；测试
+  `web/tests/unit/decision-semantic-regression.test.ts`。
+- 每条有 `baseCaseId`（复用 `DECISION_EVAL_CASES` 的 input）、修正后的 `gold`、定向断言与
+  `knownFailures`。断言只覆盖已知失败模式：禁止短语（如把待确认写成「暂缓放行/即可放行」、
+  「唯一阻塞」、「实施前必须」、角色倒置句）、必需角色文本、以及「涉及联调排期的任务必须指派
+  委托人张三」。这是 targeted guard，不是通用语义评审器。
+- 测试验证：10 个 gold 全部通过确定性 `evaluateDecisionExecution` 与定向断言；15 个
+  `knownFailures` 真实输出全部被拒；在三轮 108 条输出上只命中这 15 条已知失败、不误伤其余 93 条。
+  命令：`cd web && node node_modules/vitest/vitest.mjs run tests/unit/decision-semantic-regression.test.ts tests/unit/decision-eval.test.ts`
+  → **74 passed**（45 既有 + 29 新增）。
+- 边界：断言锁定的是 2026-12-25 观察到的措辞/动作，不是语义正确性的充分条件；也不能用 36 条金标
+  或这 10 条定向用例反过来过拟合提示词。候选提示词仍须全量 108 条 + 人工抽检。
