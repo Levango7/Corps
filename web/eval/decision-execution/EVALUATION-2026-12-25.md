@@ -109,7 +109,11 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
 （不同上下文，不读第一遍结论）仍不是人工；`warn` 的「越界/口吻强度」有主观性。原始计数不是
 金标，`leadAdjudicationNotes` 已记录 reviewer 误报/漏报。**真正独立的人工双评仍未做**：
 [HUMAN-REVIEW-WORKSHEET-2026-12-25.md](./HUMAN-REVIEW-WORKSHEET-2026-12-25.md) 已留出
-14 条分歧的人工 verdict 空列，供两位人类评审员独立补做。
+14 条分歧的人工 verdict 空列，供两位人类评审员独立补做（该表含 AI 结论，只适合作事后
+复核，不是盲评包）。2026-12-26 CST 另备**匿名盲评人类包**
+[human-blind-2026-12-25/PROTOCOL.md](./human-blind-2026-12-25/PROTOCOL.md)（含
+`PACKET.md` 与空白 `RESPONSE-TEMPLATE.json`）：只覆盖 14 条分歧、只含原始输入与候选，
+不含 AI verdict、理由、Lead 裁决或 run 编号；**尚无人类 verdict，仍待两位人类评审员独立提交**。
 
 ## 3. 提示词加固为什么没有进入本 PR
 

@@ -1056,5 +1056,7 @@ executor 幂等层；worker 认领 / 回写分支仍由单测覆盖。
 - **合规映射**：`COMPLIANCE-MAPPING-v0.md` 已补 E-07（`PROD-AUTH-E2E-2026-12-25.md`）并更新截至
   状态为「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务 E2E 已验证）」；仍不是等保/密评
   结论。`PROD-GUC-HEALTH-2026-12-25.md` 顶部已加后续更新指向本文。
-- **仍未做**：更广的语义人工双评与定向回归集（见 §20）、Playwright UI 回归、`db/rls-smoke.sh`
-  完整持久写入冒烟、真实用户试用。
+- **仍未做**：真正人类语义双评（AI 盲法第二遍 + Lead 裁决见 EVALUATION §2/DOUBLE-REVIEW；
+  14 条分歧的匿名盲评人类包见 `web/eval/decision-execution/human-blind-2026-12-25/`）、Playwright
+  UI 回归、`db/rls-smoke.sh` 完整持久写入冒烟、真实用户试用。AI 盲法第二遍、Lead 裁决与
+  10 条正式定向回归集已完成（见 `web/eval/decision-execution/EVALUATION-2026-12-25.md` §2/§5）。

@@ -1,0 +1,135 @@
+{
+  "schemaVersion": 1,
+  "packetId": "human-blind-2026-12-25",
+  "reviewerId": "",
+  "completedAt": "",
+  "declaration": "",
+  "cases": [
+    {
+      "blindId": "H01",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H02",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H03",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H04",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H05",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H06",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H07",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H08",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H09",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H10",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H11",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H12",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H13",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "H14",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    }
+  ]
+}
