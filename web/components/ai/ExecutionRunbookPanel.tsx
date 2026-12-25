@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import ExecutionFailureNotice from "@/components/ai/ExecutionFailureNotice";
 
 type SourceType = "meeting_minutes" | "document";
 
@@ -419,11 +420,7 @@ export default function ExecutionRunbookPanel({ wid, id }: { wid: string; id: st
             {t("rollbackKpiHint")}
           </p>
         )}
-        {data.lastError && (
-          <p className="mt-3 text-[length:var(--text-sm)] text-[var(--danger-fg)]">
-            {data.lastError}
-          </p>
-        )}
+        {data.lastError && <ExecutionFailureNotice lastError={data.lastError} />}
       </section>
 
       <section className="rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-4">

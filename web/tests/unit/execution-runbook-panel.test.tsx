@@ -183,6 +183,15 @@ describe("ExecutionRunbookPanel", () => {
     expect(screen.queryByText("stateMissing")).not.toBeInTheDocument();
   });
 
+  it("失败执行显示归类后的原因与下一步建议（保留原始错误）", async () => {
+    mockDetail({ status: "dead_letter", lastError: "model output is not valid JSON" });
+    render(<ExecutionRunbookPanel wid="wid-1" id="execution-1" />);
+
+    expect(await screen.findByText("failureFormatTitle")).toBeInTheDocument();
+    expect(screen.getByText("failureFormatHint")).toBeInTheDocument();
+    expect(screen.getByText("model output is not valid JSON")).toBeInTheDocument();
+  });
+
   it("有 tasks:update 时展示纠偏入口与历史记录", async () => {
     mockDetail({
       canCorrectTasks: true,
