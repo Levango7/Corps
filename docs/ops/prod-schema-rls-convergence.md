@@ -8,9 +8,11 @@
 > （`20261221060000_ai_usage_cost_priced`）：生产 76/76 迁移、无失败；posture
 > 93/93/318、111 表、`enabled_but_policyless=0`，`key_results` 启用+强制 RLS。
 > 迁移前已生成并验证 `F:/Nexus/corps-backups/corps_pre_m76_20261222.dump`。
-> 仍待 `corps_app` 的 GUC 三线与生产 `/api/health`/路由回归；完成前
-> `COMPLIANCE-MAPPING-v0.md` 不升级为「当前全量覆盖」。证据见
-> `docs/audit/PROD-CONVERGENCE-2026-12-22.md` 与审查报告 §19.3。
+> **2026-12-25 实测更新**：`corps_app` GUC 三线（单事务内 `SET LOCAL ROLE corps_app`，随后 ROLLBACK）、
+> `/api/health`（Smoke success，HTTP 200）与关键新路由未授权 GET 探活（6×401 / 2×POST-only 405）已补齐。
+> `COMPLIANCE-MAPPING-v0.md` 已升级为「当前全量覆盖（RLS/GUC 与健康/路由基线已验证；登录态业务 E2E 未做）」；
+> 登录态业务 E2E 与真实用户试用仍未做。证据见 `docs/audit/PROD-GUC-HEALTH-2026-12-25.md`、
+> `docs/audit/PROD-CONVERGENCE-2026-12-22.md` 与审查报告 §19.3/§21。
 
 ## 0. 现状（2026-12-06 只读实测）
 
