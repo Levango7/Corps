@@ -972,3 +972,26 @@ executor 幂等层；worker 认领 / 回写分支仍由单测覆盖。
   「已激活且 posture 达标（GUC 三线/应用回归待验证）」，**不写「当前全量覆盖」**；
   `db/schema.sql` 已与第 76 条迁移一致，无需改；runbook 的核对备注已按本结果重写。
   完整证据另见 `docs/audit/PROD-CONVERGENCE-2026-12-22.md`。
+
+## 20. 第十轮：最终代码多次采样与语义支持度评审（2026-12-25）
+
+旧会话停在「用最终代码重新做真实模型多次采样 + 语义支持度评审」。本线在
+`origin/main@d8e8bb5`（含 #496 可配置价格表）的独立工作树完成：
+
+- **多次采样**：TokenRouter 的 `deepseek/deepseek-v4.1-flash-1214-free` 重新生成 3 轮 × 36 条
+  =108 次；无 provider error、全部可直接 `JSON.parse`；确定性契约 **107/108 accepted**
+  （run1 36/36、run2 36/36、run3 35/36）。唯一失败 `private-02` 是 `citation_invalid`：
+  「服务器年费」被写成「供应商年费」，引文不在原文中，评分器正确拒绝。原始结果在
+  `web/eval/decision-execution/live-2026-12-25-run{1,2,3}.jsonl`。
+- **语义支持度**：对 run1 的 36 条做全量代理评审，结果 **31 pass / 4 warn / 1 fail**；
+  `cross-05` fail 是真实角色反转（材料说「请与李四确认」，计划把李四设为牵头并向委托人回传）；
+  4 条 warn 是把「待确认/需补充」升级成硬性条件或唯一阻塞等越界措辞。run2/3 只做了契约评分，
+  尚未逐条语义评级；评审是模型辅助，不是独立人工金标。详见
+  [EVALUATION-2026-12-25.md](../../web/eval/decision-execution/EVALUATION-2026-12-25.md) 与
+  [SEMANTIC-REVIEW-2026-12-25.json](../../web/eval/decision-execution/SEMANTIC-REVIEW-2026-12-25.json)。
+- **提示词试验未合入**：试过两版语义约束，定向样本可纠正 `cross-05`，但整轮回归出现新失败
+  （含把「待李四确认」改派给委托人、`invalid_json` 等），没有稳定净收益；已回退提示词和测试改动，
+  生产行为与基线一致。后续应以角色方向回归集 + 更高样本数再验证，不能拿单轮结果过拟合。
+- **仍未改变的生产阻塞**：`corps_app` GUC 三线缺 `CORPS_APP_PASSWORD`；本机到
+  `https://corps-five.vercel.app/api/health` 仍 `ECONNRESET`，应用回归未做；因此
+  `COMPLIANCE-MAPPING-v0.md` 继续维持「已激活且 posture 达标（GUC 三线/应用回归待验证）」。
