@@ -12,6 +12,7 @@ import {
   Sparkles,
 } from "lucide-react";
 import { api } from "@/lib/api";
+import ExecutionFailureNotice from "@/components/ai/ExecutionFailureNotice";
 
 type SourceType = "meeting_minutes" | "document";
 
@@ -540,11 +541,7 @@ export default function AgentExecutionPanel({
                   <p className="mt-1 line-clamp-2 text-[length:var(--text-sm)] font-[weight:var(--weight-medium)]">
                     {item.plan.summary || item.input}
                   </p>
-                  {item.lastError && (
-                    <p className="mt-1 line-clamp-2 text-[length:var(--text-xs)] text-[var(--danger-fg)]">
-                      {item.lastError}
-                    </p>
-                  )}
+                  {item.lastError && <ExecutionFailureNotice lastError={item.lastError} compact />}
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-[length:var(--text-xs)]">
                     <a
                       href={`/w/${wid}/assistant/executions/${item.id}`}
@@ -623,11 +620,7 @@ export default function AgentExecutionPanel({
                       </span>
                     ))}
                   </div>
-                  {item.lastError && (
-                    <p className="mt-2 text-[length:var(--text-sm)] text-[var(--danger-fg)]">
-                      {item.lastError}
-                    </p>
-                  )}
+                  {item.lastError && <ExecutionFailureNotice lastError={item.lastError} />}
                   <div className="mt-2 flex flex-wrap items-center gap-3 text-[length:var(--text-xs)] text-[var(--muted)]">
                     <span>
                       {t("tokens", { input: item.inputTokens, output: item.outputTokens })}

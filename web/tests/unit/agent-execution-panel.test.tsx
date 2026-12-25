@@ -179,6 +179,28 @@ describe("AgentExecutionPanel", () => {
     expect(container.querySelector('[data-status-icon="dead_letter"]')).not.toBeNull();
     expect(container.querySelector('[data-status-icon="done"]')).toBeNull();
     expect(screen.getByText(/quota exceeded/)).toBeInTheDocument();
+    // 失败原因不再只是一行原始错误：先给分类标题与下一步建议，再保留原始错误。
+    expect(screen.getByText("failureProviderTitle")).toBeInTheDocument();
+    expect(screen.getByText("failureProviderHint")).toBeInTheDocument();
+  });
+
+  it("失败执行：按原因分类展示下一步建议，同时保留原始错误", async () => {
+    mockApi({
+      items: [
+        {
+          ...base,
+          status: "dead_letter",
+          plan: { summary: "计划被拒的委托", reasoning: "", actions: [] },
+          results: null,
+          lastError: "execution plan contains a disallowed action",
+        },
+      ],
+    });
+    render(<AgentExecutionPanel wid="wid-1" />);
+    expect(await screen.findByText("statusDeadLetter")).toBeInTheDocument();
+    expect(screen.getByText("failurePlanTitle")).toBeInTheDocument();
+    expect(screen.getByText("failurePlanHint")).toBeInTheDocument();
+    expect(screen.getByText("execution plan contains a disallowed action")).toBeInTheDocument();
   });
 
   it("onboarding 示例模式：创建示例文档、选中为来源并预填委托", async () => {
