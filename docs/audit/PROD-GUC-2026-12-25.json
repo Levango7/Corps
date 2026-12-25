@@ -1,0 +1,48 @@
+{
+  "ranAt": "2026-12-25T02:08:27.700Z",
+  "transactionRolledBack": true,
+  "ok": true,
+  "base": {
+    "user": "neondb_owner",
+    "bypassRls": true,
+    "users": 0,
+    "workspaces": 0,
+    "messages": 0,
+    "canSetCorpsApp": false,
+    "rlsOn": 93,
+    "rlsForced": 93,
+    "policies": 318,
+    "userTables": 111
+  },
+  "fixtureMessagesVisibleToOwner": 2,
+  "activeRole": {
+    "user": "corps_app",
+    "sessionUser": "neondb_owner",
+    "bypassRls": false
+  },
+  "guc": {
+    "withoutGuc": 0,
+    "withMatchingGuc": 1,
+    "withMatchingAndWorkspaceFilter": 1,
+    "crossTenantWithMatchingGuc": 0,
+    "withWrongGuc": 0,
+    "withEmptyGuc": 0
+  },
+  "after": {
+    "users": 0,
+    "workspaces": 0,
+    "messages": 0,
+    "canSetCorpsApp": false
+  },
+  "assertions": {
+    "fixturesCreatedAndRemoved": true,
+    "roleIsNoBypassRls": true,
+    "withoutGucIsZero": true,
+    "matchingGucSeesOwnWorkspace": true,
+    "crossTenantWithMatchingGucIsZero": true,
+    "wrongGucIsZero": true,
+    "emptyGucIsZero": true,
+    "membershipRolledBack": true,
+    "rlsPosture": true
+  }
+}

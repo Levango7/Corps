@@ -983,15 +983,50 @@ executor 幂等层；worker 认领 / 回写分支仍由单测覆盖。
   （run1 36/36、run2 36/36、run3 35/36）。唯一失败 `private-02` 是 `citation_invalid`：
   「服务器年费」被写成「供应商年费」，引文不在原文中，评分器正确拒绝。原始结果在
   `web/eval/decision-execution/live-2026-12-25-run{1,2,3}.jsonl`。
-- **语义支持度**：对 run1 的 36 条做全量代理评审，结果 **31 pass / 4 warn / 1 fail**；
-  `cross-05` fail 是真实角色反转（材料说「请与李四确认」，计划把李四设为牵头并向委托人回传）；
-  4 条 warn 是把「待确认/需补充」升级成硬性条件或唯一阻塞等越界措辞。run2/3 只做了契约评分，
-  尚未逐条语义评级；评审是模型辅助，不是独立人工金标。详见
+- **语义支持度（3 轮 108 条全量）**：原始模型评审 **94 pass / 13 warn / 1 fail**
+  （run1 31/4/1、run2 32/4/0、run3 31/5/0）。唯一 fail 是 run1 `cross-05` 角色反转（材料说
+  「请与李四确认」，计划把李四设为牵头并向委托人回传）；13 条 warn 主要是把「待确认/需补充」
+  升级为硬性条件、唯一阻塞或额外时限。Lead 复核撤销 run2 `no-sources-04` 一条 warn（评审包
+  缺固定 prompt 结语），并保留 run2/3 `cross-05` 角色方向疑点（原始判 pass）。评审是模型辅助，
+  不是独立人工金标，详见
   [EVALUATION-2026-12-25.md](../../web/eval/decision-execution/EVALUATION-2026-12-25.md) 与
   [SEMANTIC-REVIEW-2026-12-25.json](../../web/eval/decision-execution/SEMANTIC-REVIEW-2026-12-25.json)。
 - **提示词试验未合入**：试过两版语义约束，定向样本可纠正 `cross-05`，但整轮回归出现新失败
   （含把「待李四确认」改派给委托人、`invalid_json` 等），没有稳定净收益；已回退提示词和测试改动，
   生产行为与基线一致。后续应以角色方向回归集 + 更高样本数再验证，不能拿单轮结果过拟合。
-- **仍未改变的生产阻塞**：`corps_app` GUC 三线缺 `CORPS_APP_PASSWORD`；本机到
-  `https://corps-five.vercel.app/api/health` 仍 `ECONNRESET`，应用回归未做；因此
-  `COMPLIANCE-MAPPING-v0.md` 继续维持「已激活且 posture 达标（GUC 三线/应用回归待验证）」。
+- **§20 记录时的生产阻塞**：`corps_app` GUC 三线缺 `CORPS_APP_PASSWORD`；本机到
+  `https://corps-five.vercel.app/api/health` 仍 `ECONNRESET`，应用回归未做。该阻塞已由 §21 的
+  2026-12-25 生产证据更新。
+
+## 21. 第十一轮补证：生产 GUC 三线、health 与新路由探活（2026-12-25）
+
+接 §20 的两项生产阻塞，同日完成；完整证据与边界见
+[PROD-GUC-HEALTH-2026-12-25.md](./PROD-GUC-HEALTH-2026-12-25.md)、
+[PROD-GUC-2026-12-25.json](./PROD-GUC-2026-12-25.json)。
+
+- **GUC 三线（事务内等价验证）**：生产 `neondb_owner` 在单个事务内插入两条临时 fixture，
+  `GRANT corps_app TO neondb_owner WITH SET TRUE` → `SET LOCAL ROLE corps_app`（`rolbypassrls=false`），
+  实测：无 GUC=0、匹配工作区 GUC=1、同 GUC 按本租户过滤=1、跨租户=0、错 GUC=0、空 GUC=0。
+  `ROLLBACK` 后 users/workspaces/messages=0/0/0、`pg_has_role(...,'corps_app','SET')=false`；
+  事务前 posture `rls_on=93 / rls_forced=93 / policies=318 / user_tables=111`，事务未改 schema。
+  这是同一 RLS 策略/同一 `current_user` 的等价断言，**不是**用常驻 `corps_app` 口令新开连接，也未跑
+  `db/rls-smoke.sh` 的十步持久写入冒烟。
+- **生产 `/api/health`**：`Smoke` workflow `workflow_dispatch` run
+  [`51707291281`](https://github.com/Levango7/Corps/actions/runs/51707291281) success，日志
+  `HTTP 200 from https://corps-five.vercel.app/api/health`、
+  `{"code":200,"data":{"status":"ok","db":"up","uptimeSec":114}}`；Microlink 远程抓取独立复核
+  `statusCode=200` / `server: Vercel` / `x-matched-path: /api/health`（本机到 Vercel 仍被网络截断）。
+- **新路由未授权 GET 探活**：临时分支 push workflow 第一次 run 51710077243 在 7 条后脚本退出（未作结论）；
+  修正 `405` 无 content-type 的处理后 run
+  [`51792156414`](https://github.com/Levango7/Corps/actions/runs/51792156414) success，9 条：
+  `/api/health` 200；`/api/v1/ai/execution`、`/api/v1/ai/execution/overview`、
+  `/api/v1/ai/usage/dashboard`、`/api/v1/ai/usage/stats`、`/api/v1/ai/deliverables`、
+  `/api/v1/workspaces/00000000-0000-4000-8000-000000000000/gov-docs` 均 401；
+  `/api/v1/ai/execution/00000000-0000-4000-8000-000000000000/rollback` 与
+  `/api/v1/ai/deliverables/webhook`（均只导出 POST）405。仅未授权 GET，没有登录态、写请求或 cron 调用；
+  也没有逐个探活其余新路由。
+- **合规映射**：`docs/security/COMPLIANCE-MAPPING-v0.md` 已升级为「**当前全量覆盖（RLS/GUC 与健康/路由
+  基线已验证；登录态业务 E2E 未做）**」，并保留旧 2026-12-22 状态为历史；这是本表 RLS 控制项口径，
+  不是等保/密评结论。runbook 的截止说明同步。
+- **仍未做**：登录态生产业务 E2E（生产 users/workspaces/messages=0，无真实测试账号数据）、更广的语义
+  人工双评（见 §20 与 EVALUATION 报告）、`db/rls-smoke.sh` 完整持久写入冒烟、真实用户试用。

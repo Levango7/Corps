@@ -133,7 +133,8 @@ requests`，等待后串行补跑 **5/5 accepted**，没有算作失败。
 [EVALUATION-2026-12-25.md](./EVALUATION-2026-12-25.md) 补做（基线 `origin/main@d8e8bb5`）：
 
 - 3 轮独立 live（108 次新生成）：契约 **107/108 accepted**（run1 36/36、run2 36/36、run3 35/36）。
-- 对 run1 的 36 条做语义支持度评审：**31 pass / 4 warn / 1 fail**。逐条见
-  [SEMANTIC-REVIEW-2026-12-25.json](./SEMANTIC-REVIEW-2026-12-25.json)；这是模型辅助评审，
-  不是独立人工裁定。
+- 对 3 轮 108 条做全量语义支持度评审（原始模型评审）：**94 pass / 13 warn / 1 fail**；
+  run1/2/3 分别为 31/4/1、32/4/0、31/5/0。逐条见
+  [SEMANTIC-REVIEW-2026-12-25.json](./SEMANTIC-REVIEW-2026-12-25.json)（含 Lead 复核备注）；
+  这是模型辅助评审，不是独立人工裁定。
 - 本轮不改生产提示词或评分器。新原始记录为 `live-2026-12-25-run{1,2,3}.jsonl`。
