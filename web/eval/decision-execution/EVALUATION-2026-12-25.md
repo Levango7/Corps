@@ -130,8 +130,14 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
 - **新路由**：在无生产用户/会话、且不调用 cron/写路由的前提下，用远程未授权 GET 探活检查关键
   路由的鉴权边界：`/api/health` 200；6 条需要登录的路由返回 401（其中 `/api/v1/ai/usage/stats`
   由 GitHub runner 探针补测，Microlink 当时限流）；2 条只导出 POST 的路由返回 405。
-  **未做登录态业务 E2E**，详见生产 audit。
+- **登录态最小业务 E2E**：同日在生产完成 16/16 检查（一次性账号真实注册→登录→带 session
+  cookie 访问用户/工作区→任务写改读→决策记录写读→登录态执行概览/用量读→退出→401），
+  测试账号/工作区按精确 id 清理，生产回到 users=workspaces=messages=0。详见
+  [PROD-AUTH-E2E-2026-12-25.md](../../../docs/audit/PROD-AUTH-E2E-2026-12-25.md) 与
+  [PROD-AUTH-E2E-2026-12-25.json](../../../docs/audit/PROD-AUTH-E2E-2026-12-25.json)。
+  这不是浏览器 UI 回归，也没有登录态调用 AI 执行 POST 或做全功能验收。
 - **合规映射**：已按以上实测更新 `docs/security/COMPLIANCE-MAPPING-v0.md` 的截至声明与
-  E-05/E-06 证据（见该文件）。状态仍写明未做登录态业务 E2E，避免把未授权探活说成完整功能回归。
-- **仍未做/不可由本机完成**：登录态生产业务回归（生产当前无 users/workspaces/messages）、更广的
-  语义人工双评；真实用户试用仍是外部条件。此前已合并的 #496、#495、#493 不在本轮重复。
+  E-06/E-07 证据（见该文件），状态为「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务
+  E2E 已验证）」——只指本表 RLS 控制项，不是等保/密评结论。
+- **仍未做/不可由本机完成**：更广的语义人工双评（见 §2 评审边界）、Playwright 浏览器 UI 回归、
+  `db/rls-smoke.sh` 完整持久写入冒烟、真实用户试用。此前已合并的 #496、#495、#493 不在本轮重复。

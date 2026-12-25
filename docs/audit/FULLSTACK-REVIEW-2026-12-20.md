@@ -1030,3 +1030,31 @@ executor 幂等层；worker 认领 / 回写分支仍由单测覆盖。
   不是等保/密评结论。runbook 的截止说明同步。
 - **仍未做**：登录态生产业务 E2E（生产 users/workspaces/messages=0，无真实测试账号数据）、更广的语义
   人工双评（见 §20 与 EVALUATION 报告）、`db/rls-smoke.sh` 完整持久写入冒烟、真实用户试用。
+
+## 22. 第十二轮补证：生产登录态最小业务 E2E（2026-12-25 UTC / 12-26 00:10 CST）
+
+接 §21「登录态业务 E2E 未做」，同日用 GitHub Actions runner（生产域名从本机仍被网络截断）完成
+真实注册→登录→带 session cookie 的业务读写→退出；完整证据见
+[PROD-AUTH-E2E-2026-12-25.md](./PROD-AUTH-E2E-2026-12-25.md)、
+[PROD-AUTH-E2E-2026-12-25.json](./PROD-AUTH-E2E-2026-12-25.json)，可复现脚本
+`scripts/prod-auth-e2e.mjs`。
+
+- **结果**：16/16 检查 PASS。`/api/health` 200（`status=ok`、`db=up`）；未登录 `GET /api/v1/workspaces`
+  401；`POST /api/v1/auth/register` 201（`emailVerificationRequired=false`）、login 200 并下发
+  `access_token` 与 `__Secure-better-auth.session_token`；`users/me` 200、workspaces 200（新工作区
+  role=owner）；任务创建 201 / 改 `in_progress` 200 / 回读 200；决策记录创建 201 / 检索命中；
+  登录态 `GET /api/v1/ai/execution/overview` 与 `GET /api/v1/ai/usage/stats` 200；logout 200；
+  登出后 `GET /api/v1/workspaces` 401。
+- **数据边界**：一次性测试账号（`.invalid` 域名）与随机密码只经临时 GitHub repo secret 注入
+  runner，不落日志/仓库；写入仅限该账号的新工作区（1 task、1 decision），不调用 AI 生成/不上传
+  文件/不发邮件。跑完按精确 id 删 workspace/user；清理前 analytics_events 28（旧匿名 23+本次 5），
+  清理后 23，全 public schema **680 列扫描 0 命中**；users/workspaces/members/tasks/decisions/
+  sessions/accounts 回到 0。临时 secret/variable/分支已删。
+- **边界**：这是最小 API 业务闭环（UTC 16:10:49–16:11:16Z，run
+  [`51812359474`](https://github.com/Levango7/Corps/actions/runs/51812359474) success）；不是
+  Playwright 浏览器 UI 回归，未做 AI 执行 POST、文件/会议/审批等功能，也未做跨租户/并发压测。
+- **合规映射**：`COMPLIANCE-MAPPING-v0.md` 已补 E-07（`PROD-AUTH-E2E-2026-12-25.md`）并更新截至
+  状态为「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务 E2E 已验证）」；仍不是等保/密评
+  结论。`PROD-GUC-HEALTH-2026-12-25.md` 顶部已加后续更新指向本文。
+- **仍未做**：更广的语义人工双评与定向回归集（见 §20）、Playwright UI 回归、`db/rls-smoke.sh`
+  完整持久写入冒烟、真实用户试用。

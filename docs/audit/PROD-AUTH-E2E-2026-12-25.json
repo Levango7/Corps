@@ -1,0 +1,193 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-12-25",
+  "timeZoneNote": "UTC date 2026-12-25; Asia/Shanghai 2026-12-26 00:10–00:11",
+  "scope": "生产登录态业务 E2E：注册 → 登录 → 任务创建/更新/读取 → 决策记录创建/读回 → 登录态 overview/usage 读 → 退出。测试数据在验证后删除。",
+  "workflowRun": {
+    "id": 51812359474,
+    "url": "https://github.com/Levango7/Corps/actions/runs/51812359474",
+    "workflow": "tmp-prod-auth-e2e-20261225",
+    "event": "push",
+    "headBranch": "tmp/prod-auth-e2e-20261225",
+    "headSha": "9f09c4930fd608bbb0f661d51071e7502d9a305e",
+    "createdAt": "2026-12-25T16:10:32Z",
+    "updatedAt": "2026-12-25T16:11:17Z",
+    "conclusion": "success",
+    "jobName": "prod-auth-e2e",
+    "jobStartedAt": "2026-12-25T16:10:49Z",
+    "jobCompletedAt": "2026-12-25T16:11:16Z"
+  },
+  "result": {
+    "schemaVersion": 1,
+    "startedAt": "2026-12-25T16:10:58.561Z",
+    "finishedAt": "2026-12-25T16:11:11.787Z",
+    "baseUrl": "https://corps-five.vercel.app",
+    "phase": "register",
+    "tag": "6f090306",
+    "outcome": "pass",
+    "account": {
+      "emailPresent": true,
+      "workspaceName": "Corps Prod E2E 6f090306"
+    },
+    "ids": {
+      "userId": "0268fac2-c411-47f9-aa67-9d8fe364d8f1",
+      "workspaceId": "356bc28c-c54c-4b5e-ac8e-be955f7355b5",
+      "workspaceName": "Corps Prod E2E 6f090306",
+      "role": "owner",
+      "taskId": "2e6a145c-3389-4493-ab73-a8611a2e8084",
+      "decisionId": "3b7dcee3-6aa2-44eb-8190-bc88e284d67e"
+    },
+    "checks": [
+      {
+        "name": "health",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "workspaces-unauthenticated-401",
+        "ok": true,
+        "http": 401,
+        "message": "未授权"
+      },
+      {
+        "name": "register",
+        "ok": true,
+        "http": 201,
+        "emailVerificationRequired": false,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "login",
+        "ok": true,
+        "http": 200,
+        "workspaceCount": 1,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "login-sets-access-token-cookie",
+        "ok": true,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "session-users-me",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "session-workspaces",
+        "ok": true,
+        "http": 200,
+        "workspaceCount": 1
+      },
+      {
+        "name": "business-task-create",
+        "ok": true,
+        "http": 201
+      },
+      {
+        "name": "business-task-update",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "business-task-read",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "business-decision-create",
+        "ok": true,
+        "http": 201
+      },
+      {
+        "name": "business-decision-read",
+        "ok": true,
+        "http": 200,
+        "total": 1
+      },
+      {
+        "name": "session-execution-overview",
+        "ok": true,
+        "http": 200,
+        "message": "成功"
+      },
+      {
+        "name": "session-usage-stats",
+        "ok": true,
+        "http": 200,
+        "message": "OK"
+      },
+      {
+        "name": "logout",
+        "ok": true,
+        "http": 200,
+        "setCookieNames": [
+          "access_token"
+        ]
+      },
+      {
+        "name": "workspaces-after-logout-401",
+        "ok": true,
+        "http": 401,
+        "message": "未授权"
+      }
+    ],
+    "emailVerificationRequired": false
+  },
+  "postRunDb": {
+    "users": 1,
+    "workspaces": 1,
+    "members": 1,
+    "tasks": 1,
+    "decisions": 1,
+    "sessions": 1,
+    "accounts": 1,
+    "analytics_events": 28,
+    "notifications": 0,
+    "agent_executions": 0,
+    "ai_usage_logs": 0,
+    "documents": 0
+  },
+  "cleanup": {
+    "deletedWorkspace": 1,
+    "deletedUser": 1,
+    "after": {
+      "users": 0,
+      "workspaces": 0,
+      "members": 0,
+      "tasks": 0,
+      "decisions": 0,
+      "sessions": 0,
+      "accounts": 0,
+      "analytics_events": 23,
+      "notifications": 0,
+      "agent_executions": 0,
+      "ai_usage_logs": 0,
+      "documents": 0
+    },
+    "leftAfterCleanup": {
+      "users": 0,
+      "workspaces": 0,
+      "members": 0,
+      "tasks": 0,
+      "decisions": 0,
+      "sessions": 0,
+      "accounts": 0
+    },
+    "leftoverScan": {
+      "columnsChecked": 680,
+      "columnsWithHits": 0,
+      "scope": "public schema text/uuid/varchar columns searched for userId / workspaceId / synthetic email"
+    },
+    "note": "analytics_events 23 条是 2026-10-20..2026-12-08 的匿名旧事件（与本次测试无关）；本次新增的 5 条随工作区级联删除。"
+  }
+}

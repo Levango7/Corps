@@ -5,6 +5,10 @@
 > 机器可读结果：[PROD-GUC-2026-12-25.json](./PROD-GUC-2026-12-25.json)；
 > 远程证据：[Smoke run 51707291281](https://github.com/Levango7/Corps/actions/runs/51707291281)、
 > [route probe run 51792156414](https://github.com/Levango7/Corps/actions/runs/51792156414)。
+>
+> **后续更新（2026-12-25 UTC）：** 登录态业务 E2E 已在同日补做（16/16 通过，生产测试数据已清理），
+> 见 [PROD-AUTH-E2E-2026-12-25.md](./PROD-AUTH-E2E-2026-12-25.md)。本文中「登录态业务 E2E 未做」
+> 是本文写作时点的状态；截至声明以 `docs/security/COMPLIANCE-MAPPING-v0.md` 与 E2E 证据为准。
 
 ## 0. 结论
 
@@ -22,12 +26,12 @@
 
 ## 1. 前后状态
 
-| 项目 | 事务前（owner 只读） | 事务后复核 |
-| --- | --- | --- |
-| 当前角色 | `neondb_owner`，`rolbypassrls=true`，`rolsuper=false`，`rolcreaterole=true` | `neondb_owner`（原样） |
-| `pg_has_role(current_user,'corps_app','SET')` | `false`（现有成员关系为 `admin=true / inherit=false / set=false`） | `false`（临时 GRANT 已回滚） |
-| users / workspaces / messages | 0 / 0 / 0 | 0 / 0 / 0 |
-| RLS | `rls_on=93 / rls_forced=93 / policies=318 / user_tables=111` | 同左（事务未改 schema） |
+| 项目                                          | 事务前（owner 只读）                                                        | 事务后复核                   |
+| --------------------------------------------- | --------------------------------------------------------------------------- | ---------------------------- |
+| 当前角色                                      | `neondb_owner`，`rolbypassrls=true`，`rolsuper=false`，`rolcreaterole=true` | `neondb_owner`（原样）       |
+| `pg_has_role(current_user,'corps_app','SET')` | `false`（现有成员关系为 `admin=true / inherit=false / set=false`）          | `false`（临时 GRANT 已回滚） |
+| users / workspaces / messages                 | 0 / 0 / 0                                                                   | 0 / 0 / 0                    |
+| RLS                                           | `rls_on=93 / rls_forced=93 / policies=318 / user_tables=111`                | 同左（事务未改 schema）      |
 
 时间：`2026-12-25T02:08:27Z` 起的事务。owner 连接使用桌面的 Neon 生产凭据文件（只读、不打印内容）；
 它不是本轮 GUC 断言的最终身份，最终断言身份是 `SET LOCAL ROLE corps_app`。
@@ -46,16 +50,16 @@
 `p_messages_rls` 策略（`workspace_id = NULLIF(current_setting('app.workspace_id', true),'')::uuid`）
 是实际执行的。
 
-| 断言（角色 `corps_app`，`rolbypassrls=false`） | 结果 | 期望 |
-| --- | ---: | ---: |
-| 未设置 `app.workspace_id`，`SELECT count(*) FROM messages` | 0 | 0 |
-| `set_config('app.workspace_id', WA, true)` 后 | 1 | 1 |
-| 同一 GUC 下按 `workspace_id=WA` 过滤 | 1 | 1 |
-| 同一 GUC 下按跨租户 `workspace_id=WB` 过滤 | 0 | 0 |
-| 设置错误 workspace UUID 后 | 0 | 0 |
-| 把 GUC 设为空串后 | 0 | 0 |
-| 事务 `ROLLBACK` 后 users/workspaces/messages | 0 / 0 / 0 | 0 / 0 / 0 |
-| 事务 `ROLLBACK` 后 `pg_has_role(...,'corps_app','SET')` | false | false |
+| 断言（角色 `corps_app`，`rolbypassrls=false`）             |      结果 |      期望 |
+| ---------------------------------------------------------- | --------: | --------: |
+| 未设置 `app.workspace_id`，`SELECT count(*) FROM messages` |         0 |         0 |
+| `set_config('app.workspace_id', WA, true)` 后              |         1 |         1 |
+| 同一 GUC 下按 `workspace_id=WA` 过滤                       |         1 |         1 |
+| 同一 GUC 下按跨租户 `workspace_id=WB` 过滤                 |         0 |         0 |
+| 设置错误 workspace UUID 后                                 |         0 |         0 |
+| 把 GUC 设为空串后                                          |         0 |         0 |
+| 事务 `ROLLBACK` 后 users/workspaces/messages               | 0 / 0 / 0 | 0 / 0 / 0 |
+| 事务 `ROLLBACK` 后 `pg_has_role(...,'corps_app','SET')`    |     false |     false |
 
 结果 JSON（去标识、可复核）：[`PROD-GUC-2026-12-25.json`](./PROD-GUC-2026-12-25.json)。
 `assertions` 9/9 为 true，`ok=true`，`transactionRolledBack=true`。
@@ -94,17 +98,17 @@ runbook 的 `db/rls-smoke.sh` 还会做 tasks/push_tokens/share_access_logs/key_
   （脚本未处理 405 响应没有 content-type 头的情况），未作为结论；修正脚本后重跑
   **51792156414 success**（job completed at `2026-12-25T13:28:11Z`），完整 9 条：
 
-  | 路径（未授权 GET） | HTTP | 说明 |
-  | --- | ---: | --- |
-  | `/api/health` | 200 | `{"code":200,"data":{"status":"ok","db":"up",...}}` |
-  | `/api/v1/ai/execution` | 401 | `{"code":401,"message":"未授权","data":null}` |
-  | `/api/v1/ai/execution/overview` | 401 | 同上 |
-  | `/api/v1/ai/usage/dashboard` | 401 | 同上 |
-  | `/api/v1/ai/usage/stats` | 401 | 同上（补上 Microlink 限流未测的一条） |
-  | `/api/v1/ai/deliverables` | 401 | 同上 |
-  | `/api/v1/workspaces/00000000-0000-4000-8000-000000000000/gov-docs` | 401 | 同上 |
-  | `/api/v1/ai/execution/00000000-0000-4000-8000-000000000000/rollback` | 405 | 路由只导出 POST，GET 不支持；无 content-type |
-  | `/api/v1/ai/deliverables/webhook` | 405 | 同上 |
+  | 路径（未授权 GET）                                                   | HTTP | 说明                                                |
+  | -------------------------------------------------------------------- | ---: | --------------------------------------------------- |
+  | `/api/health`                                                        |  200 | `{"code":200,"data":{"status":"ok","db":"up",...}}` |
+  | `/api/v1/ai/execution`                                               |  401 | `{"code":401,"message":"未授权","data":null}`       |
+  | `/api/v1/ai/execution/overview`                                      |  401 | 同上                                                |
+  | `/api/v1/ai/usage/dashboard`                                         |  401 | 同上                                                |
+  | `/api/v1/ai/usage/stats`                                             |  401 | 同上（补上 Microlink 限流未测的一条）               |
+  | `/api/v1/ai/deliverables`                                            |  401 | 同上                                                |
+  | `/api/v1/workspaces/00000000-0000-4000-8000-000000000000/gov-docs`   |  401 | 同上                                                |
+  | `/api/v1/ai/execution/00000000-0000-4000-8000-000000000000/rollback` |  405 | 路由只导出 POST，GET 不支持；无 content-type        |
+  | `/api/v1/ai/deliverables/webhook`                                    |  405 | 同上                                                |
 
   URL: <https://github.com/Levango7/Corps/actions/runs/51792156414>。
 
