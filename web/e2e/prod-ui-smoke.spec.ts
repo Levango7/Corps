@@ -20,12 +20,15 @@ test.describe("生产公共页面浏览器冒烟", () => {
     "需要 PROD_UI_SMOKE=1 且 PLAYWRIGHT_BASE_URL 指向生产（见 prod-ui-smoke.yml）",
   );
 
-  test("首页：未登录访问 / 按语言重定向并渲染前门", async ({ page }) => {
+  test("首页：未登录访问 / 渲染前门（/ 或语言前缀）", async ({ page }) => {
     const pageErrors: string[] = [];
     page.on("pageerror", (error) => pageErrors.push(error.message));
     const response = await page.goto("/");
     expect(response?.status()).toBeLessThan(400);
-    await expect(page).toHaveURL(/\/(zh|en)\/?$/);
+    // 生产实测（run 51979585464）：未登录访问 / 直接渲染在 `/`（html lang=zh-CN），
+    // 由中间件按语言改写而非 307 跳转；接受 `/`、`/zh`、`/en` 三种形态。
+    await expect(page).toHaveURL(/\/((zh|en)\/?)?$/);
+    await expect(page.locator("html")).toHaveAttribute("lang", /^(zh|en)/);
     await expect(page.locator("h1")).toBeVisible();
     await expect(page.locator("h1")).not.toBeEmpty();
     // 前门必须给未登录访客提供登录入口（页头导航或主要 CTA）
