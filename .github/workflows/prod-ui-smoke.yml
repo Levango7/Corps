@@ -1,0 +1,67 @@
+# =============================================================================
+# 生产公共页面 Playwright 浏览器冒烟（只读：不登录、不写入）
+#
+# 为什么放在 GitHub runner 上跑：本机/部分网络到 `*.vercel.app` 的 TLS 会被重置
+# （见 docs/audit/PROD-GUC-HEALTH-2026-12-25.md），而 Actions runner 可直达生产
+# （Smoke workflow 已实测）。本工作流只做 workflow_dispatch，不做定时。
+#
+# 目标地址取仓库变量 SMOKE_TARGET_URL（与 smoke.yml 同源）；未配置即失败，
+# 不静默跳过（否则"没跑"会被看成"通过"）。
+#
+# 覆盖范围：前门（/ → /zh|/en）、/en、/en/pricing、/auth/login、/auth/signup
+# 的浏览器渲染与表单可见性，以及 /api/health JSON。**不**覆盖登录态页面。
+# 登录态最小业务闭环见 docs/audit/PROD-AUTH-E2E-2026-12-25.md。
+# =============================================================================
+name: Production UI smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  prod-ui-smoke:
+    name: Public pages browser smoke
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: "pnpm"
+          cache-dependency-path: web/pnpm-lock.yaml
+      # --ignore-scripts：pnpm 11 默认拦截依赖构建脚本并使 install 退出非零
+      # （ERR_PNPM_IGNORED_BUILDS），与 ci.yml / Dockerfile 同方案。
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: npx playwright install chromium --with-deps
+      - name: Run production public pages smoke
+        shell: bash
+        env:
+          TARGET: ${{ vars.SMOKE_TARGET_URL }}
+        run: |
+          if [ -z "$TARGET" ]; then
+            echo "::error::SMOKE_TARGET_URL 未配置——无法运行生产 UI 冒烟（不静默跳过）。"
+            echo "启用方式：gh variable set SMOKE_TARGET_URL --body https://你的固定域名"
+            exit 1
+          fi
+          echo "UI smoke target: $TARGET"
+          PLAYWRIGHT_BASE_URL="$TARGET" PROD_UI_SMOKE=1 \
+            npx playwright test --config playwright.config.ts e2e/prod-ui-smoke.spec.ts
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: prod-ui-smoke-artifacts
+          path: |
+            web/test-results/
+            web/playwright-report/
+            web/pw-report.json
+          retention-days: 7
+          if-no-files-found: ignore
