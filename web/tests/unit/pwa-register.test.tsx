@@ -83,7 +83,28 @@ function uninstallCaches() {
   delete (window as unknown as Record<string, unknown>).caches;
 }
 
+function installLocalStorage() {
+  const store = new Map<string, string>();
+  const stub = {
+    get length() {
+      return store.size;
+    },
+    clear: () => store.clear(),
+    getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+    key: (i: number) => Array.from(store.keys())[i] ?? null,
+    removeItem: (k: string) => {
+      store.delete(k);
+    },
+    setItem: (k: string, v: string) => {
+      store.set(k, String(v));
+    },
+  } as unknown as Storage;
+  Object.defineProperty(window, "localStorage", { value: stub, configurable: true });
+  Object.defineProperty(globalThis, "localStorage", { value: stub, configurable: true });
+}
+
 beforeEach(() => {
+  installLocalStorage();
   mocks.register.mockReset();
   mocks.registrationUpdate.mockReset();
   mocks.waitingPost.mockReset();
@@ -189,10 +210,16 @@ describe("PwaRegister", () => {
     expect(prompt).toHaveBeenCalled();
   });
 
-  it("dismiss → 隐藏横条", () => {
-    render(<PwaRegister />);
+  it("dismiss → 隐藏横条并持久化，重新挂载后不再弹出", () => {
+    const { unmount } = render(<PwaRegister />);
     fireEvent(window, installPromptEvent());
     fireEvent.click(screen.getByRole("button", { name: "pwa:dismiss" }));
+    expect(screen.queryByRole("dialog")).toBeFalsy();
+    expect(window.localStorage.getItem("corps.pwa.installDismissed")).toBe("1");
+
+    unmount();
+    render(<PwaRegister />);
+    fireEvent(window, installPromptEvent());
     expect(screen.queryByRole("dialog")).toBeFalsy();
   });
 
