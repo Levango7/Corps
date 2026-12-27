@@ -46,10 +46,24 @@ export async function clearAppCaches(): Promise<void> {
 /** 新 SW 接管后只重载一次，避免 controllerchange 反复触发。 */
 let swControllerReloaded = false;
 
+/** 用户关闭过安装横条后记住选择（localStorage 不可用时退回仅本次隐藏）。 */
+const INSTALL_DISMISSED_STORAGE_KEY = "corps.pwa.installDismissed";
+
+function readInstallDismissed(): boolean {
+  try {
+    return window.localStorage.getItem(INSTALL_DISMISSED_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function PwaRegister() {
   const t = useTranslations("pwa");
   const [installEvent, setInstallEvent] = useState<BeforeInstallPromptEvent | null>(null);
-  const [dismissed, setDismissed] = useState(false);
+  const [dismissed, setDismissed] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return readInstallDismissed();
+  });
   const [installed, setInstalled] = useState(false);
 
   useEffect(() => {
@@ -117,15 +131,24 @@ export function PwaRegister() {
     setInstallEvent(null);
   };
 
+  const handleDismiss = () => {
+    setDismissed(true);
+    try {
+      window.localStorage.setItem(INSTALL_DISMISSED_STORAGE_KEY, "1");
+    } catch {
+      // 隐私模式或存储被禁用：仅本次会话隐藏
+    }
+  };
+
   return (
     <div
-      className="fixed inset-x-0 bottom-0 z-[1101] flex justify-center px-4 md:px-6"
+      className="pointer-events-none fixed inset-x-0 bottom-0 z-[1101] flex justify-center px-4 md:px-6"
       style={{
         paddingBottom: "calc(env(safe-area-inset-bottom) + var(--space-3))",
       }}
     >
       <div
-        className="flex w-full max-w-md items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[var(--elev-md)]"
+        className="pointer-events-auto flex w-full max-w-md items-center gap-3 rounded-[var(--radius-lg)] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[var(--elev-md)]"
         role="dialog"
         aria-label={t("installPrompt")}
       >
@@ -143,7 +166,7 @@ export function PwaRegister() {
         <PushSubscribe />
         <button
           type="button"
-          onClick={() => setDismissed(true)}
+          onClick={handleDismiss}
           aria-label={t("dismiss")}
           className="shrink-0 text-[var(--muted)] transition-colors duration-[var(--motion-fast)] hover:text-[var(--fg)] focus:outline-none focus-visible:[box-shadow:var(--focus-ring)]"
         >
