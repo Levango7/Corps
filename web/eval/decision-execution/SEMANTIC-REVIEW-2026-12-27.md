@@ -96,8 +96,8 @@
   [human-blind-2026-12-27/PROTOCOL.md](./human-blind-2026-12-27/PROTOCOL.md) 与
   [PACKET.md](./human-blind-2026-12-27/PACKET.md)（B01–B36）：
   **36 条优先抽检 = 18 v4 + 18 control**——全部 15 条原始 control flagged + 15 条同 run/id v4 对应
-  + 每版本/run 1 条按 sha256 选出的 pass 补样（6 条）。是 enriched 优先抽检，**不是随机样本**，
-  不能估计总体准确率。
+  - 每版本/run 1 条按 sha256 选出的 pass 补样（6 条）。是 enriched 优先抽检，**不是随机样本**，
+    不能估计总体准确率。
 - `PACKET.md` 只含匿名输入/材料/候选；不含 AI verdict、Lead 裁决、版本、run、用例名或自动
   `accepted`。映射与抽样元数据在 `HUMAN-BLIND-KEY-2026-12-27.json`（评审员提交前不得读）。
 - 空白回执 [RESPONSE-TEMPLATE.json](./human-blind-2026-12-27/RESPONSE-TEMPLATE.json)
