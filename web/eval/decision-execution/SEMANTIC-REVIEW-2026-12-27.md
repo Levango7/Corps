@@ -80,11 +80,25 @@
   `v4 108/108 pass` 的准确表述是「在该 rubric、该模型评审、该 3×36 样本上未发现语义问题」，**不等于线上无审核正确率 100%**。
 - 评审包未包含系统提示词文本（只给任务输入与候选输出），因此与「提示词措辞是否合规」无关；
   只判断候选输出相对材料/上下文的语义支持度。
-- 人类盲评仍待两位评审员（见 [human-blind-2026-12-25/PROTOCOL.md](./human-blind-2026-12-25/PROTOCOL.md)）；
-  本文件不替代也不修改 12-25 的人类评审包。
+- 人类盲评仍待两位评审员：12-28 已另备
+  [human-blind-2026-12-27/PROTOCOL.md](./human-blind-2026-12-27/PROTOCOL.md)（36 条优先抽检包，
+  尚无人类回执）；12-25 的 [14 条旧包](./human-blind-2026-12-25/PROTOCOL.md) 保留不动。
 - 评审随机性：免费路由对同一包重试 429 时最终只成功一次；未做包级重复采样。所有 24 包都以 temperature 0 单次生成并校验覆盖 9/9。
 
 ## 6. 结论
 
 在同时段、同 rubric、匿名盲评下：v4 加固版 **108/108 pass（0 warn / 0 fail）**，同时段基线对照 **93 pass / 15 warn / 0 fail**
 （Lead 撤销 1 条后 94/14/0）。除 10 条定向断言外，一般语义质量也显示出一致改善，且未观察到加固引入的新语义问题。
+
+## 7. 人类盲评包（2026-12-28 补，尚未有回执）
+
+- 为补足「单一 AI 评审、同模型家族」的边界，已备
+  [human-blind-2026-12-27/PROTOCOL.md](./human-blind-2026-12-27/PROTOCOL.md) 与
+  [PACKET.md](./human-blind-2026-12-27/PACKET.md)（B01–B36）：
+  **36 条优先抽检 = 18 v4 + 18 control**——全部 15 条原始 control flagged + 15 条同 run/id v4 对应
+  + 每版本/run 1 条按 sha256 选出的 pass 补样（6 条）。是 enriched 优先抽检，**不是随机样本**，
+  不能估计总体准确率。
+- `PACKET.md` 只含匿名输入/材料/候选；不含 AI verdict、Lead 裁决、版本、run、用例名或自动
+  `accepted`。映射与抽样元数据在 `HUMAN-BLIND-KEY-2026-12-27.json`（评审员提交前不得读）。
+- 空白回执 [RESPONSE-TEMPLATE.json](./human-blind-2026-12-27/RESPONSE-TEMPLATE.json)
+  仍是 36 条全空；**目前 0 位人类 verdict**，不能宣称人工双评已完成。

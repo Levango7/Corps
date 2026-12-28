@@ -174,5 +174,9 @@ EVAL_LIVE=1 EVAL_API_BASE_URL=... EVAL_API_KEY=... EVAL_MODEL=... \
   `knownFailures` 真实输出全部被拒；在三轮 108 条输出上只命中这 15 条已知失败、不误伤其余 93 条。
   命令：`cd web && node node_modules/vitest/vitest.mjs run tests/unit/decision-semantic-regression.test.ts tests/unit/decision-eval.test.ts`
   → **74 passed**（45 既有 + 29 新增）。
+- **2026-12-28 补**：`forbidden-text` 改为否定语境感知（同小句 16 字窗口的窄启发式），修掉
+  v4 `budget-02` 的否定复述误报；v4 三轮 sr 子集 **30/30 通过**，control 组的肯定句仍被拒。
+  测试增至 34 条（本组）并另备 [human-blind-2026-12-27/PROTOCOL.md](./human-blind-2026-12-27/PROTOCOL.md)
+  36 条 v4 × 同时段基线人工盲评包（尚无人类回执）。
 - 边界：断言锁定的是 2026-12-25 观察到的措辞/动作，不是语义正确性的充分条件；也不能用 36 条金标
   或这 10 条定向用例反过来过拟合提示词。候选提示词仍须全量 108 条 + 人工抽检。
