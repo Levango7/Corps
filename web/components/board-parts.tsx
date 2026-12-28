@@ -350,7 +350,8 @@ function BoardCardImpl({
                   className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[var(--radius-sm)] bg-[var(--danger-soft)] text-[var(--danger-fg)] text-[length:var(--text-xs)]"
                   title={task.blockedReason ?? undefined}
                 >
-                  <AlertTriangle size={14} />
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span className="sr-only">{t("blockedBadge")}</span>
                 </span>
               )}
             </div>
