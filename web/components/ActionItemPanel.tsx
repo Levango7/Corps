@@ -266,7 +266,7 @@ export function ActionItemPanel({
       } else if (updated > 0) {
         toast("success", t("actionUpdated", { count: updated }));
       } else {
-        toast("info", t("actionItems"));
+        toast("info", t("noActions"));
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("syncFailed");
