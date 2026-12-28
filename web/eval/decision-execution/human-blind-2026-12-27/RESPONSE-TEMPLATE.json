@@ -1,0 +1,333 @@
+{
+  "schemaVersion": 1,
+  "packetId": "human-blind-2026-12-27",
+  "reviewerId": "",
+  "completedAt": "",
+  "declaration": "",
+  "cases": [
+    {
+      "blindId": "B01",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B02",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B03",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B04",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B05",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B06",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B07",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B08",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B09",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B10",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B11",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B12",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B13",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B14",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B15",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B16",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B17",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B18",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B19",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B20",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B21",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B22",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B23",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B24",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B25",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B26",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B27",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B28",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B29",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B30",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B31",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B32",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B33",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B34",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B35",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    },
+    {
+      "blindId": "B36",
+      "verdict": null,
+      "citation_support": null,
+      "factual_fidelity": null,
+      "action_alignment": null,
+      "issues": [],
+      "rationale": ""
+    }
+  ]
+}
