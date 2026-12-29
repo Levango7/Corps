@@ -12,6 +12,8 @@ import { render, screen, fireEvent, cleanup } from "@testing-library/react";
  *    展开后首个可聚焦元素获得焦点
  *  - 步进：CTA href 存在则 router.push；rAF 后 next()；最后一步 → complete()
  *  - step2 指向助手页的示例材料委托入口（?example=1）；taskCount 不再跳过该步
+ *  - AI 未配置（探测完成且 configured=false）：step2 显示提示且 CTA 改为「下一步」，
+ *    step4 CTA 改为「完成」，均不跳助手页；探测中按已配置渲染
  *  - skip：localStorage 标记 + onboarding_skip + onDismiss；
  *    complete：localStorage 标记 + onboarding_complete + onDismiss
  */
@@ -20,6 +22,7 @@ const h = vi.hoisted(() => ({
   push: vi.fn(),
   track: vi.fn(),
 }));
+const aiState = vi.hoisted(() => ({ configured: true, loading: false }));
 
 vi.mock("next-intl", () => {
   const cache = new Map<string, (key: string, vars?: Record<string, unknown>) => string>();
@@ -37,6 +40,9 @@ vi.mock("next-intl", () => {
 });
 vi.mock("@/lib/i18n-navigation", () => ({ useRouter: () => ({ push: h.push }) }));
 vi.mock("@/lib/analytics", () => ({ track: h.track }));
+vi.mock("@/lib/ai/use-ai-configured", () => ({
+  useAiConfigured: () => ({ configured: aiState.configured, loading: aiState.loading }),
+}));
 
 import Onboarding from "@/components/Onboarding";
 
@@ -69,6 +75,8 @@ function openAt(step: number) {
 beforeEach(() => {
   h.push.mockReset();
   h.track.mockReset();
+  aiState.configured = true;
+  aiState.loading = false;
   store = new Map();
   // 本仓 vitest jsdom 不提供 localStorage：装最小内存实现（参考 user-menu.test.tsx）
   Object.defineProperty(globalThis, "localStorage", {
@@ -199,6 +207,41 @@ describe("Onboarding", () => {
     expect(screen.getByText(`onboarding:badge:{"current":2,"total":4}`)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "onboarding:step2.cta" }));
     expect(h.push).toHaveBeenCalledWith(`/w/${WID}/assistant?example=1`);
+  });
+
+  it("AI 未配置：step2 显示未配置提示，CTA 改为「下一步」且不跳助手页", () => {
+    aiState.configured = false;
+    openAt(1);
+    expect(screen.getByText("onboarding:step2.aiUnavailable")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "onboarding:step2.cta" })).not.toBeInTheDocument();
+    h.push.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:next" }));
+    expect(h.push).not.toHaveBeenCalled();
+    expect(screen.getByText(`onboarding:badge:{"current":3,"total":4}`)).toBeInTheDocument();
+  });
+
+  it("AI 未配置：step4 CTA 改为「完成」，走完不跳助手页", () => {
+    aiState.configured = false;
+    const onDismiss = vi.fn();
+    renderOnboarding({ onDismiss });
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:openGuide" }));
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:step1.cta" }));
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:next" }));
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:step3.cta" }));
+    expect(screen.queryByRole("button", { name: "onboarding:step4.cta" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "onboarding:finish" }));
+    expect(store.get(STORAGE_KEY)).toBe("true");
+    expect(h.track).toHaveBeenCalledWith("onboarding_complete", { step: 3 });
+    expect(onDismiss).toHaveBeenCalledTimes(1);
+    expect(h.push).not.toHaveBeenCalledWith(`/w/${WID}/assistant`);
+  });
+
+  it("AI 探测中（loading=true）：按已配置渲染，不显示未配置提示", () => {
+    aiState.configured = false;
+    aiState.loading = true;
+    openAt(1);
+    expect(screen.queryByText("onboarding:step2.aiUnavailable")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "onboarding:step2.cta" })).toBeInTheDocument();
   });
 
   it("onboarding_start 只埋点一次（taskCount 0→1→0 重渲染）", () => {
