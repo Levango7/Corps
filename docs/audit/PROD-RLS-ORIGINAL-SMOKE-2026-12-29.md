@@ -1,0 +1,52 @@
+# 生产原版 RLS 冒烟（持久路径）+ 应用连接角色复核（2026-12-29）
+
+> 性质：在生产 Neon 库（`neondb`）执行了原版 `db/rls-smoke.sh`（10/10 PASS，持久写入路径）并清理夹具；随后用 `pg_stat_activity` 实测生产 Vercel 应用的连接角色。
+> **核心发现（P0）**：生产 Vercel 应用当前以 `neondb_owner`（`rolbypassrls=true`）连接数据库，不是 `corps_app` → **生产 RLS 虽已激活（93/93/318），但对应用流量不生效**；需 owner 修改 Vercel `DATABASE_URL` 后复测。
+> 前序：`PROD-RLS-TX-SMOKE-2026-12-29.md`（事务回滚版 17/17）、`RLS-PRODUCTION-POSTURE-2026-12-06.md`（12-06 观测应用角色为 `corps_app`，与本次实测不一致，见 §3）。
+
+## 1. 原版 `db/rls-smoke.sh` 执行结果（10/10 PASS）
+
+- **执行方式**：本机无 `psql`，用 `docker run --rm postgres:18-alpine bash /tmp/db/rls-smoke.sh`（仓库 `db/` 只读挂载），环境变量经临时 env-file 传入、跑完删除，未打印连接串/口令。
+- **连接**：`DATABASE_OWNER_URL` 用桌面生产 owner 凭据（`neondb_owner`，仅内存读取）；脚本的 `APP_DATABASE_URL` 用 `corps_app` + 当次设置的 `CORPS_APP_PASSWORD`；`DB_HOST` 用**去 `-pooler` 的直连主机**（见下）。
+- **结果**：直连重试后 10/10 通过，末行输出 `✅ RLS 引擎级冒烟通过：租户隔离在读（全表/定向）与写（UPDATE）三方向由数据库层强制；push_tokens 用户级隔离…；share_access_logs 工作区级隔离…；key_results 工作区级隔离…`。
+  - tasks：全表 `count=1`、跨租户 SELECT `0`、跨租户 UPDATE `0` 行
+  - push_tokens：自可见 `1`、跨用户 SELECT `0`、跨用户 UPDATE `0` 行、未注入 `app.user_id` 可见 `0`
+  - share_access_logs：自可见 `1`（孤儿 NULL 行不可见）、跨租户 SELECT `0`、跨租户 UPDATE `0` 行、孤儿 NULL 行 UPDATE `0` 行、未注入 `app.workspace_id` 可见 `0`
+  - key_results：自可见 `1`、跨租户 SELECT `0`、跨租户 UPDATE `0` 行、跨租户 DELETE `0` 行、未注入 `app.workspace_id` 可见 `0`
+- **障碍 1（pooler 不兼容，非缺陷）**：走 Neon `-pooler` 主机时，脚本 `PGOPTIONS="-c app.workspace_id=…"` 启动参数被 pooler 拒绝：`unsupported startup parameter in options: app.workspace_id` → 原版脚本必须走 **unpooled 直连主机**。
+- **障碍 2（瞬态网络）**：首次直连尝试报 `SSL error: unexpected eof while reading`；未改脚本与库，重试后完整通过。
+- **清理复核（POST_STATE）**：8 张夹具表（`users`/`workspaces`/`tasks`/`members`/`push_tokens`/`share_access_logs`/`objectives`/`key_results`）固定 UUID 行均为 0；总表 `users=0 / workspaces=0 / tasks=0 / members=0`；RLS `enabled=93 / forced=93 / policies=318` 与执行前一致。
+- 注：脚本第 1/10 步会幂等执行 `db/rls-activate.sql`（角色/FORCE/策略）；执行前后 RLS 计数一致（93/93/318）。
+
+## 2. `corps_app` 口令轮换（事故记录，必须知晓）
+
+- **经过**：`db/rls-smoke.sh` 第 1/10 步会执行 `db/rls-set-app-password.sql`（`ALTER ROLE corps_app WITH PASSWORD :'app_password'`）。原计划先读出 `pg_authid.rolpassword` 的 SCRAM 哈希、跑完写回；但 Neon **拒绝预加密哈希写回**（`Neon only supports being given plaintext passwords`），而原明文只存在于 Vercel 环境变量、本机没有 → **原 `corps_app` 口令不可恢复，已被新生成的随机口令覆盖**。
+- **新口令**：32 位随机 hex，保存在本机凭据文件 `Desktop/api key/corps_app.txt`（未写入仓库、文档、日志或聊天输出）。
+- **复核**：新口令直连 `SELECT current_user` 返回 `corps_app`、`is_superuser=off`；owner 连接可读 `pg_authid` 哈希（非明文）。
+- **对线上影响**：由于生产应用当前连的是 `neondb_owner`（见 §3），口令轮换**未影响**生产 `/api/health`：轮换后（2026-12-28T23:48Z 之后）的 smoke 运行 `52429622186`（02:00Z）、`52430016582`（02:03Z）、`52435893171`（03:01Z）均返回 `HTTP 200` 且 `db: up`。
+
+## 3. 生产应用连接角色复核（P0 发现）
+
+- **触发**：GitHub Actions `smoke.yml` run `52435893171`（`workflow_dispatch`，2026-12-29T02:48:11Z 入队，约 03:00:55Z 开始执行），结果 success：
+  - `2026-12-29T03:01:02.615Z HTTP 200 from https://corps-five.vercel.app/api/health`
+  - 响应：`{"code":200,"data":{"status":"ok","db":"up","uptimeSec":1}}`（冷启动实例，`uptimeSec=1`）
+- **同期采样**：owner 直连、高速轮询 `pg_stat_activity`（9 分钟共 5333 次查询），在 `2026-12-29T03:01:02.599Z` 捕获到与 health 一一对应的数据库会话：
+  - `usename=neondb_owner`、`application_name=pgbouncer`、`datname=neondb`、`state=idle`、`query=SELECT 1`
+  - 时间戳与 health 日志相差 16ms，语句与 `/api/health` 的 `SELECT 1` 探测一致。
+- **结论**：**Vercel 生产应用的 `DATABASE_URL` 使用的是 `neondb_owner`（`rolbypassrls=true`）**，不是 `corps_app`。`neondb_owner` 是表 owner 且带 `BYPASSRLS`，即使表已 `FORCE ROW LEVEL SECURITY` 也绕过全部策略 → 当前生产库 RLS 计数虽是 93/93/318，**对应用流量实际不生效**（租户隔离未在引擎层强制）。
+- **与 12-06 文档的差异**：`RLS-PRODUCTION-POSTURE-2026-12-06.md` 记载当时观测到应用角色为 `corps_app`；本次（12-29）实测为 `neondb_owner`。两者至少一侧已过期或当时的观测不在同一路径；本次有 health 时间戳与 `SELECT 1` 语句级对应，以本次为准并请 owner 复核（不排除期间 Vercel 环境变量被改动过）。
+- **附带观察**：该库业务表当前全空（`users=0 / workspaces=0 / tasks=0 / conversations=0 / messages=0 / decisions=0 / documents=0 / members=0 / ai_usage_logs=0`），与 12-06 文档「生产库当前没有 messages/tasks 等业务行」一致。
+
+## 4. 待办（owner 动作，需 Vercel 管理权限）
+
+1. Vercel 项目 `corps` → Settings → Environment Variables → **Production** 修改 `DATABASE_URL`：用户名从 `neondb_owner` 改为 `corps_app`，口令使用本机 `Desktop/api key/corps_app.txt` 中的新口令（连接串形如 `postgresql://corps_app:<新口令>@ep-…-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require`）。
+2. Redeploy Production，确认 `/api/health` 返回 200（`db: up`）。
+3. 复测 `pg_stat_activity`：生产请求期间的连接应为 `usename=corps_app`；并在应用内做一次登录/任务读写回归（验证加固模式下 GUC 注入与 RLS 策略工作正常）。
+4. 回滚预案：Vercel 环境变量可随时改回 owner，但等于 RLS 继续失效，不建议。
+
+## 5. 边界
+
+- 本机直接访问 `https://corps-five.vercel.app` 出现 `ECONNRESET`（本机网络原因，未定位），生产健康验证均通过 GitHub Actions `smoke.yml` 执行，未绕过鉴权。
+- 本机持有 Vercel token 为 `limited=true`：`/v9/projects` 返回空列表、team 列表 403 → **无法由本机修改 Vercel 环境变量或触发 Redeploy**，§4 需 owner 在 Vercel 控制台完成。
+- 原版脚本的持久写入夹具已全部清理（§1 POST_STATE）；`rls-activate.sql` 为幂等执行，前后 RLS 计数一致。
+- 未打印/写入任何连接串或口令；`pg_stat_activity` 采样为只读查询。
