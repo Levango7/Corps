@@ -146,6 +146,9 @@ services:
       # ── 数据库双连接（审计 F-01/T1.2：应用不再以 postgres 超管运行）──
       # 运行时连接 = corps_app 最小权限角色（受 FORCE RLS 约束）
       DATABASE_URL: postgresql://corps_app:${CORPS_APP_PASSWORD:?请在 .env 中设置 CORPS_APP_PASSWORD（openssl rand -hex 16）}@db:5432/${POSTGRES_DB:-corps}?schema=public
+      # 应用运行时连接串覆盖（可选；非空时优先于 DATABASE_URL，见 web/lib/db-pool.ts）。
+      # compose 部署的 DATABASE_URL 已是 corps_app，通常留空即可；仅为变量清单一致而透传。
+      CORPS_APP_DATABASE_URL: ${CORPS_APP_DATABASE_URL:-}
       # 属主连接 = 仅用于容器启动时的 migrate deploy 与 rls-activate.sql，不参与业务请求
       DATABASE_OWNER_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?请在 .env 中设置 POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-corps}?schema=public
       # 默认开启 RLS 加固；显式置 false 可退回非加固模式（不推荐）

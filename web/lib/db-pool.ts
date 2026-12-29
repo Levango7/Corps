@@ -28,6 +28,7 @@
  * ─── 覆盖优先级（显式优先）────────────────────────────────────
  *   URL query 里显式写的值 > CORPS_DB_CONNECTION_LIMIT / CORPS_DB_POOL_TIMEOUT_S
  *   > 本文件的默认值。
+ *   连接串本身：CORPS_APP_DATABASE_URL（非空时优先） > DATABASE_URL，见 resolveDatabaseUrl。
  * 运维在部署环境里显式写死的参数优先级最高：代码默认值只是**兜底**，
  * 不能在别人已经想清楚的地方悄悄改掉他的配置（见 withPoolParams 的缺失才补）。
  *
@@ -153,7 +154,7 @@ export function withPoolParams(
 export class DatabaseUrlMissingError extends Error {
   constructor() {
     super(
-      "DATABASE_URL 未配置或为空，无法解析数据库连接串：" +
+      "DATABASE_URL（或 CORPS_APP_DATABASE_URL）未配置或为空，无法解析数据库连接串：" +
         "请检查部署环境变量；若当前上下文本就不需要访问数据库（如构建期/CI 单测），" +
         "调用方应捕获本错误并回退到 Prisma 默认行为。",
     );
@@ -162,15 +163,23 @@ export class DatabaseUrlMissingError extends Error {
 }
 
 /**
- * 解析最终生效的 DATABASE_URL（原始 URL + 补齐的连接池参数）。
+ * 解析最终生效的数据库连接串（原始 URL + 补齐的连接池参数）。
  *
- * 与直读 process.env.DATABASE_URL 的区别：这里**一定**带 connection_limit 与
- * pool_timeout，因此不再依赖随宿主机漂移的 Prisma 默认值。
+ * 与直读 process.env.DATABASE_URL 的区别：
+ *  1. 这里**一定**带 connection_limit 与 pool_timeout，因此不再依赖随宿主机漂移的
+ *     Prisma 默认值。
+ *  2. 应用运行时可在部署环境设置普通变量 `CORPS_APP_DATABASE_URL`（非空时优先），
+ *     指向 NOBYPASSRLS 角色（corps_app）的连接串。背景：Vercel + Neon 集成托管的
+ *     DATABASE_URL 使用 neondb_owner（BYPASSRLS）且在 Vercel 控制台不可编辑——
+ *     用独立变量覆盖后应用流量才会受 RLS 约束；未设置时回退 DATABASE_URL
+ *     （本地/CI/单机部署行为不变）。迁移与运维脚本仍读 DATABASE_URL。
  *
- * @throws {DatabaseUrlMissingError} DATABASE_URL 缺失或为空
+ * @throws {DatabaseUrlMissingError} 两个连接串变量都缺失/为空
  */
 export function resolveDatabaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.DATABASE_URL;
+  const appOverride = env.CORPS_APP_DATABASE_URL;
+  const raw =
+    typeof appOverride === "string" && appOverride.trim() !== "" ? appOverride : env.DATABASE_URL;
   if (typeof raw !== "string" || raw.trim() === "") {
     throw new DatabaseUrlMissingError();
   }
