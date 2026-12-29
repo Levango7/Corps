@@ -50,3 +50,8 @@
 - 本机持有 Vercel token 为 `limited=true`：`/v9/projects` 返回空列表、team 列表 403 → **无法由本机修改 Vercel 环境变量或触发 Redeploy**，§4 需 owner 在 Vercel 控制台完成。
 - 原版脚本的持久写入夹具已全部清理（§1 POST_STATE）；`rls-activate.sql` 为幂等执行，前后 RLS 计数一致。
 - 未打印/写入任何连接串或口令；`pg_stat_activity` 采样为只读查询。
+
+## 6. 2026-12-30 更新：集成密钥轮换与落地路径
+
+- owner 在 Vercel 对该集成变量执行了 **Rotate Integration Secrets（轮换集成密钥）**：`neondb_owner` 密码已被轮换（本机旧 owner 串实测 `password authentication failed for user 'neondb_owner'`；`corps_app` 口令不受影响、仍可连接）。轮换后需 Redeploy Production 让 Vercel 更新后的环境变量生效。
+- 实测 Vercel 控制台中 Neon 集成托管的 `DATABASE_URL` **没有 Edit**（菜单仅 Manage Connection / Rotate Integration Secrets / Copy to Clipboard / View History / Delete），无法直接把连接用户改为 `corps_app`。因此落地路径改为：应用运行时支持普通环境变量 **`CORPS_APP_DATABASE_URL`**（非空时优先于 `DATABASE_URL`，未设置回退；见 `web/lib/db-pool.ts` 与 `docs/DEPLOY-VERCEL.md`）；在 Vercel 手工 Add Environment Variable `CORPS_APP_DATABASE_URL` = `corps_app` 连接串（本机 `Desktop/api key/corps_app_url.txt`），Redeploy 后应用流量即走 NOBYPASSRLS 角色并受 RLS 约束。
