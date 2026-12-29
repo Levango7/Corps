@@ -31,18 +31,19 @@
   - 测试：`web/tests/unit/pwa-register.test.tsx` 补“dismiss 持久化、重新挂载不再弹出”，并加 jsdom localStorage 桩；**13/13 passed**。
   - 实测验证：重新构建后打开任务页 → 横条出现 → 关闭 → `localStorage === "1"` → 整页刷新 1.5s 后横条不再出现。
 
-### F2（遗留）任务详情页控制台持续报 IM WebSocket 握手失败
+### F2（已修，2026-12-29）任务详情页控制台持续报 IM WebSocket 握手失败
 
 - **现象**：每次任务详情页挂载，控制台出现约 5 条
   `WebSocket connection to 'ws://.../api/v1/im/ws?wid=...' failed: Connection closed before receiving a handshake response`。
 - **已核实为已知部署限制而非新缺陷**：`lib/im/ws-client.ts` 注释说明 Next.js standalone / Vercel 不处理 WebSocket upgrade，部署产物里没有 upgrade；客户端已设 `MAX_RECONNECT_ATTEMPTS = 5` 并在注释中说明实时性由 `useIM` 的 5s 轮询兜底（ADR-009 §2.1.1）。消息发送/刷新持久化实测正常（走场景 3）。
-- **建议**：在 standalone/Vercel 部署下不发起 ws 连接（或降到 `console.debug`），减少控制台噪音与用户误解；涉及部署形态与实时性口径，未在本次改。
+- **修复（2026-12-29）**：`web/lib/im/ws-client.ts` 实时通道改为**默认关闭**——仅当 `NEXT_PUBLIC_IM_WS_ENABLED=1`（构建期内联；读取时 trim，与 `envFlag` 同口径）才发起 WebSocket 连接。默认不创建任何连接、不重连、无控制台告警，`useIM` 的 5s 轮询兜底照常工作。`.env.example` / `web/.env.local.example` / `docker-compose.yml` 补充开关声明与说明。测试：新增 `tests/unit/im-ws-default-off.test.ts` 4 例（默认不握手、轮询兜底、开关解析、开启即连），`im-ws-reconnect-bound.test.ts` 显式打开开关后仍通过；开关为 1 时原有重连上限行为不变。
 
-### F3（遗留）概览「自由拼接」的 AI 洞察卡片请求 404
+### F3（已修，2026-12-29）概览「自由拼接」的 AI 洞察卡片请求 404
 
 - **现象**：切到概览「自由拼接」视图时，浏览器控制台出现
   `404 /api/v1/workspaces/{wid}/ai/insights`；页面正常显示占位「AI 洞察暂未启用 / 启用 AI 助理后将自动生成工作区洞察」。
-- **已核实**：`AiInsightWidget` 显式把 404/501 当“未启用”降级处理（`setNotAvailable(true)`），代码库中不存在该 API 路由；功能是设计内的占位降级，但会在控制台留红字 404，且“未启用”的判定依赖请求 404。未改。
+- **已核实**：`AiInsightWidget` 显式把 404/501 当“未启用”降级处理（`setNotAvailable(true)`），代码库中不存在该 API 路由；功能是设计内的占位降级，但会在控制台留红字 404，且“未启用”的判定依赖请求 404。
+- **修复（2026-12-29）**：`AiInsightWidget` 先走 `useAiConfigured()` 探测 `/api/v1/ai/configured`：探测中保持骨架屏；AI 未配置时直接落「未启用」占位、**不再请求** `/ai/insights`（消除 404 控制台噪音）；已配置时行为不变（请求 insights，404/501 仍降级为占位）。后端洞察路由仍未实现（不在本次前端噪音修复范围）。测试：`tests/unit/widgets-ai-insight.test.tsx` 12/12（新增「未配置不请求 insights」「探测挂起时不提前请求」两例，原有 404/501/错误/空态用例改为按路径 mock）。
 
 ### F4（已修）阻塞徽标在无障碍树里没有文本；决策“同步到任务”无行动项时提示过简
 
@@ -53,7 +54,7 @@
 
 - 核心三场景（任务看板 → 决策记录 → 任务内轻沟通）在主路径上可用，数据创建/刷新持久化/回链均通过。
 - 本次唯一直接阻碍操作的问题是 F1（安装横条拦截底部按钮且关闭反复出现），已修复并加单测、浏览器复验。
-- F1（安装横条）与 F4（阻塞徽标无障碍文本、同步到任务空提示）已修复并加单测；F2（IM WebSocket 控制台噪音，需先定部署形态）与 F3（AI 洞察卡片 404 占位，后端洞察能力未实现）仍为遗留项，不建议用前端 hack 掩盖。
+- F1（安装横条）与 F4（阻塞徽标无障碍文本、同步到任务空提示）已修复并加单测；F2（IM WebSocket 控制台噪音：实时通道默认关闭，`NEXT_PUBLIC_IM_WS_ENABLED=1` 才开启）与 F3（AI 洞察先探测 `/ai/configured`，未配置不再请求 insights）已于 2026-12-29 修复并加单测。
 
 ## 5. 冷启动走查（空库，无 seed）
 

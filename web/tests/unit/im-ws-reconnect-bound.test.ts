@@ -37,10 +37,14 @@ class FailingWebSocket {
   }
 }
 
+const ORIGINAL_IM_WS_ENABLED = process.env.NEXT_PUBLIC_IM_WS_ENABLED;
+
 beforeEach(() => {
   FailingWebSocket.instances = [];
   vi.useFakeTimers();
   vi.stubGlobal("WebSocket", FailingWebSocket);
+  // 实时通道默认关闭（F2）；本用例专测「显式开启后」的重连上限，故打开开关
+  process.env.NEXT_PUBLIC_IM_WS_ENABLED = "1";
 });
 
 afterEach(() => {
@@ -48,6 +52,8 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+  if (ORIGINAL_IM_WS_ENABLED === undefined) delete process.env.NEXT_PUBLIC_IM_WS_ENABLED;
+  else process.env.NEXT_PUBLIC_IM_WS_ENABLED = ORIGINAL_IM_WS_ENABLED;
 });
 
 describe("ws-client 连续失败上限（防无限重连）", () => {
