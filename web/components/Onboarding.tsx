@@ -15,6 +15,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { Ripple } from "@/components/Ripple";
+import { useAiConfigured } from "@/lib/ai/use-ai-configured";
 
 interface OnboardingProps {
   wid: string;
@@ -40,6 +41,8 @@ const TOTAL_STEPS = 4;
  *
  * 支持：跳过 / 返回上一步 / 步骤间过渡动画 / 进度指示器。
  * 完成后 localStorage 标记不再显示。
+ * AI 未配置时（探测 /api/v1/ai/configured）：step2 显示未配置提示、CTA 改为「下一步」，
+ * step4 CTA 改为「完成」，不再把用户引向无法执行的助手委托。
  */
 export default function Onboarding({
   wid,
@@ -48,6 +51,7 @@ export default function Onboarding({
   onDismiss,
 }: OnboardingProps) {
   const t = useTranslations("onboarding");
+  const { configured: aiConfigured, loading: aiConfigLoading } = useAiConfigured();
   const [step, setStep] = useState(0);
   const [visible, setVisible] = useState(false);
   // 展开态：仅当用户点击小气泡后才显示完整模态卡片,默认只显示小气泡
@@ -183,6 +187,9 @@ export default function Onboarding({
 
   // 第 2 步是 AI 委托体验，不再因为工作区已有任务而跳过（已有任务不代表用过主线）。
   const effectiveStep = step;
+  // AI 未配置（探测完成且 configured=false）：不把用户引向不可执行的助手委托。
+  // 探测中按「已配置」处理，避免首屏闪烁（与 useAiConfigured 的 fail-open 口径一致）。
+  const aiUnavailable = !aiConfigLoading && !aiConfigured;
 
   interface StepConfig {
     title: string;
@@ -224,9 +231,19 @@ export default function Onboarding({
         <div className="space-y-3">
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step2.desc1")}</p>
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step2.desc2")}</p>
+          {aiUnavailable && (
+            <div
+              role="status"
+              className="mt-4 p-3 bg-[var(--surface-2)] rounded-[var(--radius-md)] text-[length:var(--text-sm)] text-[var(--muted)]"
+            >
+              {t("step2.aiUnavailable")}
+            </div>
+          )}
         </div>
       ),
-      action: { label: t("step2.cta"), href: `/w/${wid}/assistant?example=1` },
+      action: aiUnavailable
+        ? { label: t("next"), href: null }
+        : { label: t("step2.cta"), href: `/w/${wid}/assistant?example=1` },
       canBack: true,
     },
     {
@@ -257,7 +274,9 @@ export default function Onboarding({
           <p className="text-[length:var(--text-base)] text-[var(--fg-2)]">{t("step4.desc2")}</p>
         </div>
       ),
-      action: { label: t("step4.cta"), href: `/w/${wid}/assistant` },
+      action: aiUnavailable
+        ? { label: t("finish"), href: null }
+        : { label: t("step4.cta"), href: `/w/${wid}/assistant` },
       canBack: true,
     },
   ];
