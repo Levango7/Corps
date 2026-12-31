@@ -55,3 +55,16 @@
 
 - owner 在 Vercel 对该集成变量执行了 **Rotate Integration Secrets（轮换集成密钥）**：`neondb_owner` 密码已被轮换（本机旧 owner 串实测 `password authentication failed for user 'neondb_owner'`；`corps_app` 口令不受影响、仍可连接）。轮换后需 Redeploy Production 让 Vercel 更新后的环境变量生效。
 - 实测 Vercel 控制台中 Neon 集成托管的 `DATABASE_URL` **没有 Edit**（菜单仅 Manage Connection / Rotate Integration Secrets / Copy to Clipboard / View History / Delete），无法直接把连接用户改为 `corps_app`。因此落地路径改为：应用运行时支持普通环境变量 **`CORPS_APP_DATABASE_URL`**（非空时优先于 `DATABASE_URL`，未设置回退；见 `web/lib/db-pool.ts` 与 `docs/DEPLOY-VERCEL.md`）；在 Vercel 手工 Add Environment Variable `CORPS_APP_DATABASE_URL` = `corps_app` 连接串（本机 `Desktop/api key/corps_app_url.txt`），Redeploy 后应用流量即走 NOBYPASSRLS 角色并受 RLS 约束。
+
+## 7. 2026-12-31 闭环：生产应用已切换到 `corps_app`（直证）
+
+- **前置问题与修复**：2026-12-30 首次加入 `CORPS_APP_DATABASE_URL` 后的一次 Redeploy（与环境变量保存时间窗重叠 / 集成密钥已轮换）导致 `/api/health` 返回 503 `db: down`（`prismaCode: P2010`）；2026-12-31 09:45Z 左右在 Vercel **Overview → Production Deployment** 重新 Redeploy `main`（#519 `1a36bcd`）后恢复：`09:47:44Z` smoke 返回 `HTTP 200`、`db: up`（run `52942406465`）。
+- **最终直证（owner 侧 `pg_stat_activity` 采样）**：
+  - 触发：`smoke.yml` workflow_dispatch run `52977942451`
+  - `2026-12-31T14:02:28.478Z`：`HTTP 200 from https://corps-five.vercel.app/api/health`，响应 `{"code":200,"data":{"status":"ok","db":"up","uptimeSec":1}}`
+  - 同日 `14:02:33.250Z`（owner 连接高速轮询 `pg_stat_activity`）捕获到唯一一条对应健康检查的会话：
+    `usename=corps_app`、`application_name=pgbouncer`、`datname=neondb`、`state=idle`、`query=SELECT 1`
+  - 采样脚本输出（不含口令）：`SAMPLER_IDENTITY owner:neondb_owner`、`ROWS [["corps_app|pgbouncer|neondb|idle|SELECT 1","2026-12-31T14:02:33.250Z"]]`
+- **结论**：生产 Vercel 应用当前以 **`corps_app`（NOBYPASSRLS）** 连接数据库，健康检查的 `SELECT 1` 不再由 `neondb_owner` 执行；§3 记录的「生产 RLS 对应用流量不生效」已闭合，RLS 策略（93 表启用/FORCE、318 条策略）对应用流量生效。
+- **配置现状**：Vercel Production 环境变量 `CORPS_APP_DATABASE_URL` 已设置为 `corps_app` 连接串（敏感值，不落文档）；集成托管的 `DATABASE_URL` 保留（仍为 owner，供迁移/运维工具与回退使用，但应用运行时已不被选用）。`neondb_owner` 仍为 BYPASSRLS 角色，勿改回 `DATABASE_URL` 指向它。
+- **残留边界**：本次直证覆盖 `/api/health` 的 `SELECT 1` 连接角色；**未**在生产做登录/任务读写的端到端 RLS 回归（生产库业务表为空，需真实工作区才能验 GUC 正样本），该回归留待有真实数据或有维护窗口时执行；`smoke` 仍为 `SELECT 1` 探活，不代表全部业务路径已验。
