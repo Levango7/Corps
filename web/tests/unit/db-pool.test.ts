@@ -171,6 +171,51 @@ describe("resolveDatabaseUrl —— 缺失即抛、命中即补齐（断言 5）
   });
 });
 
+describe("CORPS_APP_DATABASE_URL —— 应用运行时连接串覆盖（NOBYPASSRLS 角色）", () => {
+  const APP_URL =
+    "postgresql://corps_app:app-secret@ep-example-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require";
+
+  it("设置非空时优先于 DATABASE_URL，并同样补齐连接池参数", () => {
+    const out = resolveDatabaseUrl(
+      envOf({ DATABASE_URL: BASE_URL, CORPS_APP_DATABASE_URL: APP_URL }),
+    );
+    expect(new URL(out).username).toBe("corps_app");
+    expect(new URL(out).hostname).toBe("ep-example-pooler.ap-southeast-1.aws.neon.tech");
+    expect(queryOf(out).get("sslmode")).toBe("require");
+    expect(queryOf(out).get("connection_limit")).toBe("10");
+    expect(queryOf(out).get("pool_timeout")).toBe("10");
+  });
+
+  it("首尾空白被 trim，且覆盖连接串仍受连接池参数环境变量控制", () => {
+    const out = resolveDatabaseUrl(
+      envOf({
+        DATABASE_URL: BASE_URL,
+        CORPS_APP_DATABASE_URL: `  ${APP_URL}  `,
+        CORPS_DB_CONNECTION_LIMIT: "7",
+      }),
+    );
+    expect(new URL(out).username).toBe("corps_app");
+    expect(queryOf(out).get("connection_limit")).toBe("7");
+  });
+
+  it("空串/纯空白视为未设置，回退 DATABASE_URL", () => {
+    for (const value of ["", "   "]) {
+      const out = resolveDatabaseUrl(
+        envOf({ DATABASE_URL: BASE_URL, CORPS_APP_DATABASE_URL: value }),
+      );
+      expect(new URL(out).username).toBe("corps");
+    }
+  });
+
+  it("未设置时行为不变；两者都缺失/为空仍抛 DatabaseUrlMissingError", () => {
+    const out = resolveDatabaseUrl(envOf({ DATABASE_URL: BASE_URL }));
+    expect(new URL(out).username).toBe("corps");
+    expect(() => resolveDatabaseUrl(envOf({ CORPS_APP_DATABASE_URL: "  " }))).toThrow(
+      DatabaseUrlMissingError,
+    );
+  });
+});
+
 describe("跨文件耦合 —— pool_timeout 不得低于 lib/auth.ts 的 $transaction maxWait（断言 6）", () => {
   /**
    * 为什么这条断言值得存在（2026-10-07 实测踩过）：
