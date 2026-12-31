@@ -197,7 +197,7 @@ describe("ActionItemPanel", () => {
     fireEvent.click(screen.getByLabelText("decision:syncActions"));
 
     await waitFor(() => expect(screen.getByText("重拉后的行")).toBeInTheDocument());
-    expect(mocks.toast).toHaveBeenCalledWith("info", "decision:actionItems");
+    expect(mocks.toast).toHaveBeenCalledWith("info", "decision:noActions");
   });
 
   it("同步失败 → toast error + 错误条", async () => {

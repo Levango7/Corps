@@ -36,6 +36,7 @@ vi.mock("@/lib/api", () => ({ api: mocks.api, ApiError: mocks.ApiErrorClass }));
 import AiInsightWidget from "@/components/widgets/AiInsightWidget";
 
 const PATH = "/api/v1/workspaces/ws-1/ai/insights";
+const CONFIGURED_PATH = "/api/v1/ai/configured";
 
 const insights = [
   {
@@ -72,7 +73,9 @@ const insights = [
 ];
 
 function defaultApi() {
-  mocks.api.mockImplementation(async () => ({ items: insights }));
+  mocks.api.mockImplementation(async (url: string) =>
+    url === CONFIGURED_PATH ? { configured: true } : { items: insights },
+  );
 }
 
 afterEach(() => {
@@ -120,9 +123,11 @@ describe("AiInsightWidget", () => {
   });
 
   it("未知洞察类型回退为建议标签", async () => {
-    mocks.api.mockImplementation(async () => ({
-      items: [{ ...insights[0], id: "i-x", type: "unknown-type" }],
-    }));
+    mocks.api.mockImplementation(async (url: string) =>
+      url === CONFIGURED_PATH
+        ? { configured: true }
+        : { items: [{ ...insights[0], id: "i-x", type: "unknown-type" }] },
+    );
     render(<AiInsightWidget wid="ws-1" />);
     await waitFor(() => expect(screen.getByText("Release cadence up")).toBeInTheDocument());
     expect(screen.getByText("dashboard:insightTypeSuggestion")).toBeInTheDocument();
@@ -140,8 +145,44 @@ describe("AiInsightWidget", () => {
     await waitFor(() => expect(screen.getByText("Try daily standups")).toBeInTheDocument());
   });
 
+  it("AI 未配置：只探测 configured，不请求 insights，直接显示未启用占位", async () => {
+    mocks.api.mockImplementation(async (url: string) =>
+      url === CONFIGURED_PATH ? { configured: false } : { items: insights },
+    );
+    render(<AiInsightWidget wid="ws-1" />);
+    await waitFor(() =>
+      expect(screen.getByText("dashboard:aiInsightDisabled")).toBeInTheDocument(),
+    );
+    expect(screen.getByText("dashboard:aiInsightDisabledHint")).toBeInTheDocument();
+    const urls = mocks.api.mock.calls.map((c) => String(c[0]));
+    expect(urls).toContain(CONFIGURED_PATH);
+    expect(urls).not.toContain(PATH);
+  });
+
+  it("配置探测未返回前先显示骨架屏，不提前请求 insights", async () => {
+    let resolveConfigured!: (v: { configured: boolean }) => void;
+    const pending = new Promise<{ configured: boolean }>((resolve) => {
+      resolveConfigured = resolve;
+    });
+    mocks.api.mockImplementation((url: string) =>
+      url === CONFIGURED_PATH ? pending : Promise.resolve({ items: insights }),
+    );
+    render(<AiInsightWidget wid="ws-1" />);
+
+    expect(screen.getByLabelText("dashboard:aiInsightLoading")).toHaveAttribute(
+      "aria-busy",
+      "true",
+    );
+    expect(mocks.api.mock.calls.map((c) => String(c[0]))).not.toContain(PATH);
+
+    resolveConfigured({ configured: true });
+    await waitFor(() => expect(screen.getByText("Release cadence up")).toBeInTheDocument());
+    expect(mocks.api.mock.calls.map((c) => String(c[0]))).toContain(PATH);
+  });
+
   it("404 视为未启用：显示占位而非错误", async () => {
-    mocks.api.mockImplementation(async () => {
+    mocks.api.mockImplementation(async (url: string) => {
+      if (url === CONFIGURED_PATH) return { configured: true };
       throw new mocks.ApiErrorClass("not found", 404, 404);
     });
     render(<AiInsightWidget wid="ws-1" />);
@@ -154,7 +195,8 @@ describe("AiInsightWidget", () => {
   });
 
   it("501 同样视为未启用", async () => {
-    mocks.api.mockImplementation(async () => {
+    mocks.api.mockImplementation(async (url: string) => {
+      if (url === CONFIGURED_PATH) return { configured: true };
       throw new mocks.ApiErrorClass("not implemented", 501, 501);
     });
     render(<AiInsightWidget wid="ws-1" />);
@@ -164,7 +206,8 @@ describe("AiInsightWidget", () => {
   });
 
   it("ApiError 其他状态码与非 ApiError 都走错误态", async () => {
-    mocks.api.mockImplementation(async () => {
+    mocks.api.mockImplementation(async (url: string) => {
+      if (url === CONFIGURED_PATH) return { configured: true };
       throw new mocks.ApiErrorClass("boom", 500, 500);
     });
     const first = render(<AiInsightWidget wid="ws-1" />);
@@ -174,7 +217,8 @@ describe("AiInsightWidget", () => {
     expect(screen.queryByText("dashboard:aiInsightDisabled")).not.toBeInTheDocument();
     first.unmount();
 
-    mocks.api.mockImplementation(async () => {
+    mocks.api.mockImplementation(async (url: string) => {
+      if (url === CONFIGURED_PATH) return { configured: true };
       throw new Error("network down");
     });
     render(<AiInsightWidget wid="ws-1" />);
@@ -184,7 +228,9 @@ describe("AiInsightWidget", () => {
   });
 
   it("空数据渲染空态（含提示行）", async () => {
-    mocks.api.mockImplementation(async () => ({ items: [] }));
+    mocks.api.mockImplementation(async (url: string) =>
+      url === CONFIGURED_PATH ? { configured: true } : { items: [] },
+    );
     render(<AiInsightWidget wid="ws-1" />);
     await waitFor(() => expect(screen.getByText("dashboard:aiInsightEmpty")).toBeInTheDocument());
     expect(screen.getByText("dashboard:aiInsightEmptyHint")).toBeInTheDocument();

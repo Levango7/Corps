@@ -6,6 +6,9 @@
  * 提供 React 组件中管理 IM WebSocket 连接的能力：
  *  - 自动连接/断开（组件挂载时连接，卸载时断开）
  *  - 自动重连（指数退避，最大 30s）
+ *  - 实时通道默认关闭：仅当 NEXT_PUBLIC_IM_WS_ENABLED=1 时才发起 WebSocket 连接
+ *    （本仓库部署形态 standalone / Vercel 不处理 upgrade，连接只会白打握手并刷控制台；
+ *    实时性由 useIM 的 5s 轮询兜底，见 ADR-009 §2.1.1）
  *  - 心跳保活（每 30s 发送 heartbeat）
  *  - 消息分发（收到服务端消息后调用注册的 handler）
  *  - 会话订阅/取消订阅
@@ -50,6 +53,21 @@ const ONERROR_DISCONNECT_TIMEOUT_MS = 30_000;
  * 因此未来接入 custom server 后本上限不受影响。
  */
 const MAX_RECONNECT_ATTEMPTS = 5;
+
+/**
+ * 是否启用 IM WebSocket 实时通道。
+ *
+ * 默认**关闭**：本仓库当前部署形态（Next.js standalone / Vercel）不处理 WebSocket
+ * upgrade，连接恒失败——即使有重连上限，每个标签页仍会白打 6 次失败握手并在浏览器
+ * 控制台留下红字。实时性由 useIM 的 5s 轮询兜底承担（ADR-009 §2.1.1），
+ * 因此只有显式设置 NEXT_PUBLIC_IM_WS_ENABLED=1（构建期内联）才发起连接。
+ *
+ * 读取时 trim：`.env` 手写空格、`set X=1 && cmd` 会把值带成 "1 "，与 lib/env.ts
+ * 的 envFlag 同口径，避免开关静默失效。
+ */
+export function isImWsEnabled(): boolean {
+  return (process.env.NEXT_PUBLIC_IM_WS_ENABLED ?? "").trim() === "1";
+}
 
 /**
  * 根据当前页面 location 构建 WebSocket URL。
@@ -182,6 +200,9 @@ export function useIMWebSocket(workspaceId: string): {
   const connect = useCallback((): void => {
     // SSR 安全：服务端渲染时不创建连接
     if (typeof window === "undefined") return;
+
+    // 实时通道未启用（默认）：不发起 WS 握手，状态保持 disconnected，轮询兜底照常工作
+    if (!isImWsEnabled()) return;
 
     // 已有连接且处于连接中/已连接状态，不重复连接
     const existing = wsRef.current;
