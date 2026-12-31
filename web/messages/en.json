@@ -606,6 +606,8 @@
     "skipAria": "Skip onboarding",
     "skip": "Skip",
     "back": "Back",
+    "next": "Next",
+    "finish": "Done",
     "step1": {
       "title": "Welcome to corps",
       "subtitle": "Make your first delegation in 60 seconds and turn material into an executable decision",
@@ -620,7 +622,8 @@
       "subtitle": "Let AI turn material into a decision document, tasks and notifications",
       "desc1": "In Assistant, click “Create sample material and fill it in” — or use your own document or meeting minutes.",
       "desc2": "After AI runs, review the evidence, reassign a task or roll back the whole execution in the ledger.",
-      "cta": "Try it in Assistant"
+      "cta": "Try it in Assistant",
+      "aiUnavailable": "AI is not configured on this deployment yet, so delegation is not available. Continue with the remaining steps and try it later once a model is configured."
     },
     "step3": {
       "title": "Invite teammates",

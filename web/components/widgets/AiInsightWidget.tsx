@@ -4,7 +4,9 @@
  * AiInsightWidget — AI 洞察卡片 Widget（用于 WidgetGrid）。
  *
  * 职责：
- * - 调用 /api/v1/workspaces/{wid}/ai/insights 拉取 AI 助理生成的洞察
+ * - 先探测 /api/v1/ai/configured；AI 未配置时直接显示占位，不请求 insights
+ *   （否则每次打开概览都会留一条 404 控制台红字）
+ * - AI 已配置时调用 /api/v1/workspaces/{wid}/ai/insights 拉取 AI 助理生成的洞察
  * - API 不存在（404）或未启用时显示优雅占位（不报错）
  * - 每条洞察：AI 图标 + 标题 + 摘要 + 置信度
  * - 卡片样式 + Sparkles AI 图标
@@ -12,7 +14,9 @@
  * - lucide-react 图标 size 14/16
  *
  * 容错策略：
- * - 404 / 网络错误 → 显示"AI 洞察暂未启用"占位
+ * - 探测失败按「已配置」处理（与 useAiConfigured 同口径，fail-open 仅限探测）
+ * - 未配置 / 404 / 501 → 显示"AI 洞察暂未启用"占位
+ * - 其他网络错误 → 错误态文案
  * - 空数据 → 显示"暂无洞察"空状态
  * - 永不抛出未捕获异常
  *
@@ -24,6 +28,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Sparkles, Lightbulb, TrendingUp, AlertTriangle } from "lucide-react";
 import { useTranslations } from "next-intl";
 import { api, ApiError } from "@/lib/api";
+import { useAiConfigured } from "@/lib/ai/use-ai-configured";
 
 /** 单条 AI 洞察 */
 interface AiInsight {
@@ -70,6 +75,7 @@ function confidenceLabelKey(confidence?: number): string | null {
 
 export default function AiInsightWidget({ wid, limit = 3 }: AiInsightWidgetProps) {
   const t = useTranslations("dashboard");
+  const { configured: aiConfigured, loading: probeLoading } = useAiConfigured();
   const [data, setData] = useState<AiInsightData | null>(null);
   const [loading, setLoading] = useState(true);
   const [notAvailable, setNotAvailable] = useState(false);
@@ -94,8 +100,17 @@ export default function AiInsightWidget({ wid, limit = 3 }: AiInsightWidgetProps
   }, [wid]);
 
   useEffect(() => {
+    // 探测中先保持骨架屏，等 /ai/configured 返回再决定是否请求 insights
+    if (probeLoading) return;
+    // AI 未配置：直接把状态落到「未启用」占位，不发 insights 请求（避免 404 噪音）
+    if (!aiConfigured) {
+      setNotAvailable(true);
+      setError(false);
+      setLoading(false);
+      return;
+    }
     load();
-  }, [load]);
+  }, [probeLoading, aiConfigured, load]);
 
   // 骨架屏
   if (loading) {
