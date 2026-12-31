@@ -4,4 +4,3 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
-F:/Nexus/corps-wt-rls-cutover-doc | docs/rls-app-role-cutover-evidence | docs/audit/PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md | zcode | 2026-12-31T14:06Z | 2026-12-31T18:06Z | 补 2026-12-31 生产应用角色切到 corps_app 的直证（smoke + pg_stat_activity 采样）到 RLS 证据文档
