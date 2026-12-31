@@ -5,3 +5,4 @@
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
 F:/Nexus/corps-wt-w3-docs | docs/ingest-w3-g3-g9-20261231 | docs/private-delivery/W3-模型适配层规格-G3-20261231.md,docs/private-delivery/W3-数据不出域声明-G9-20261231.md | zcode | 2026-12-31T18:39Z | 2026-12-31T22:39Z | 用户裁定合理且及时→入库另一线 W3 G3 模型适配层规格 + G9 数据不出域声明到 docs/private-delivery/
+F:/Nexus/corps-wt-freeze2c | docs/freeze-review-2c-g3g9 | docs/decisions/OPEN-DECISIONS.md,docs/ROADMAP-2026Q4.md | ledger-freeze-2c | 2026-12-31T21:57Z | 2027-01-01T01:57Z | 90天冻结2027-01-01审结(2C处置)+G3/G9台账关闭+P2010事件补记（纯文档PR）
