@@ -52,6 +52,10 @@
 | `JWT_REFRESH_SECRET` | refresh token 密钥，≥32 字符（启动校验项，缺一即退出） | `openssl rand -hex 32` 生成 |
 | `NEXT_PUBLIC_APP_URL` | 应用正式域名（生产环境必填） | `https://corps-five.vercel.app` |
 
+### 可选项：运行时连接角色（RLS 加固）
+
+若 `DATABASE_URL` 由 Neon 集成托管（连接用户是 `neondb_owner`，`BYPASSRLS`，且控制台不可编辑），可另加一条**普通项目环境变量** `CORPS_APP_DATABASE_URL`，指向 `NOBYPASSRLS` 的 `corps_app` 连接串。运行时 `resolveDatabaseUrl()`（`web/lib/db-pool.ts`）在它非空时优先使用它，未设置/空串时回退 `DATABASE_URL`。迁移/运维脚本仍读 `DATABASE_URL`。`corps_app` 需已在目标库应用 `db/rls-activate.sql` + 设置口令；连接串形如 `postgresql://corps_app:<口令>@<pooler-host>/neondb?sslmode=require`。
+
 > **Build 成功 ≠ 部署可用；但构建日志也不是判据。** 上表五项（`DATABASE_URL` / `BETTER_AUTH_SECRET` / `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` / `NEXT_PUBLIC_APP_URL`）**缺任何一项、或某一项的值不合 schema**，`vercel build` 都不会报错——345 条路由里除 `/_not-found` 外全是 `ƒ` 动态渲染，构建期不执行它们的代码。"值不合 schema"这条是本项目实测出来的：2026-10-03 查线上时发现三项变量早在 31 天前就已配好且 target 含 Production+Preview，但值是占位串（`Invalid url`）或短密钥（`< 32 字符`），运行时照样起不来。真正的后果在运行时：
 >
 > **1. 启动即退出。** `web/instrumentation.ts:14` 调 `getEnv()`（`lib/env.ts` 的 zod schema 正是这五项），`:21-23` 是

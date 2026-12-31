@@ -8,13 +8,9 @@
 > （`20261221060000_ai_usage_cost_priced`）：生产 76/76 迁移、无失败；posture
 > 93/93/318、111 表、`enabled_but_policyless=0`，`key_results` 启用+强制 RLS。
 > 迁移前已生成并验证 `F:/Nexus/corps-backups/corps_pre_m76_20261222.dump`。
-> **2026-12-25 实测更新**：`corps_app` GUC 三线（单事务内 `SET LOCAL ROLE corps_app`，随后 ROLLBACK）、
-> `/api/health`（Smoke success，HTTP 200）与关键新路由未授权 GET 探活（6×401 / 2×POST-only 405）已补齐。
-> `COMPLIANCE-MAPPING-v0.md` 已升级为「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务 E2E 已验证）」；
-> 2026-12-25 登录态最小业务 E2E 通过 16/16（一次性账号已清理，生产回到 users=workspaces=messages=0），
-> 仍不是 Playwright 浏览器 UI 回归或全功能验收，真实用户试用仍未做。证据见
-> `docs/audit/PROD-GUC-HEALTH-2026-12-25.md`、`docs/audit/PROD-AUTH-E2E-2026-12-25.md`、
-> `docs/audit/PROD-CONVERGENCE-2026-12-22.md` 与审查报告 §19.3/§21/§22。
+> **2026-12-30 P0 更新**：2026-12-29 `pg_stat_activity` 实测（#516）生产 Vercel 应用会话 `usename=neondb_owner`（BYPASSRLS），不是 `corps_app` → 生产 RLS（93/93/318）对应用流量不生效。合规口径已从「当前全量覆盖」降级为 `P0 未闭环（应用连接 neondb_owner 绕过 RLS；CORPS_APP_DATABASE_URL 待验证）`；证据见 `docs/audit/PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md` 与 `docs/security/COMPLIANCE-MAPPING-v0.md`。
+> #518 已合入运行时 `CORPS_APP_DATABASE_URL` 优先覆盖；须 owner 在 Vercel Production 配置并 Redeploy，然后按 `docs/ops/prod-rls-app-role-cutover.md` 复测通过，才能恢复「当前全量覆盖」。
+> 历史（2026-12-25）：`corps_app` GUC 三线（事务内 `SET LOCAL ROLE corps_app`，ROLLBACK 后无残留）、`/api/health` 200、新路由未授权 GET 探活（6×401 / 2×POST-only 405）与登录态最小业务 E2E 16/16 均完成，测试账号已清理、生产回到 users=workspaces=messages=0；这些读数是引擎策略存在与 API 可用的证据，但**应用当时实际连接 owner，不能当作应用流量受 RLS 强制的证据**；不是浏览器 UI 回归或全功能验收，真实用户试用仍未做。
 
 ## 0. 现状（2026-12-06 只读实测）
 
@@ -101,7 +97,7 @@ python3 scripts/check_rls_posture.py "$DATABASE_URL" --guc-workspace <真实工�
 ### 2.8 收尾
 
 - 重新生成 `db/schema.sql` 快照（`pg_dump --schema-only` + RLS 层），使快照与生产一致（**不可手改生成物**）。
-- 更新 `docs/security/COMPLIANCE-MAPPING-v0.md` 页首口径为「当前全量覆盖」（93/93/318 + GUC 三线成立）。
+- 仅当应用连接角色复测通过（`usename=corps_app`、`rolbypassrls=false`，见 `docs/ops/prod-rls-app-role-cutover.md`）后，才把 `docs/security/COMPLIANCE-MAPPING-v0.md` 页首口径恢复为「当前全量覆盖」；P0 未闭环期间不得写全量覆盖。
 
 ## 3. 彩排（强烈建议，在动生产前）
 
