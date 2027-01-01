@@ -4,6 +4,5 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
-F:/Nexus/corps-wt-g3-allowlist | feat/ai-provider-allowlist | web/lib/ai/**,web/tests/unit/ai-provider-allowlist.test.ts,web/tests/integration/agent-execution-stub-provider.test.ts,.github/workflows/ci.yml,docker-compose.yml,.env.example,deploy/.env.prod.example,deploy/.env.staging.example,deploy/docker-compose.staging.yml,web/.env.example | zcode | 2027-01-01T21:27Z | 2027-01-02T01:27Z | 按 W3 G3 规格实施 AI_PROVIDER_ALLOWLIST（fail-closed 端点/模型白名单）+ T1-T10 单测 + env 模板/CI stub E2E 同步
 F:/Nexus/corps-wt-l37-delta | docs/l37-exposure-delta-20270102 | docs/security/** | l37-delta | 2027-01-01T21:53Z | 2027-01-02T01:53Z | L37 自评暴露面增量覆盖清单归档 docs/security 并关闭台账 20270102
 F:/Nexus/corps-wt-l37-delta | docs/l37-exposure-delta-20270102 | docs/decisions/OPEN-DECISIONS.md | l37-delta | 2027-01-01T21:54Z | 2027-01-02T01:54Z | L37 台账关闭 编辑 OPEN-DECISIONS.md 20270102
