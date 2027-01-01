@@ -44,7 +44,7 @@ const tempGrant: TemporaryGrant = {
   workspaceId: "ws-1",
   tempRole: "admin",
   originalRole: "member",
-  expiresAt: "2026-12-31T23:59:59Z",
+  expiresAt: new Date(Date.now() + 7 * 24 * 3600 * 1000).toISOString(),
   reason: "临时提权",
   createdAt: "2026-11-01T00:00:00Z",
 };

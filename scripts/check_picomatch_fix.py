@@ -22,8 +22,8 @@
   - 只比 `dist-tags.latest` 的主版本三段 major.minor.patch，忽略 pre-release 后缀；
     保守起见 4.0.8-beta.1 也算修复版已发布（宁可提前提醒，不掩盖）。
   - FIXED_AT 是写死的阈值（GHSA-fc5q-39xc-vjpf 声明的最后受影响版本）。若上游
-    修订了 advisory 的影响范围，必须同步改这里并在 PR 写明依据；2026-12-31
-    人工复核时也要确认 advisory 范围未变。
+    修订了 advisory 的影响范围，必须同步改这里并在 PR 写明依据；下次人工复核
+    （期限 2027-03-31）同样要确认 advisory 范围未变。
   - 不检查本地锁文件是否已升级：本门只回答"豁免是否还站得住"，升级动作由人执行。
   - 网络取不到一律 UNDETERMINED 判红，无 --offline 之类的静默放行口子
     （与 check_dependency_age.py 同一口径）。
