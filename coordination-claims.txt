@@ -5,3 +5,4 @@
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
 F:/Nexus/corps-wt-w3-docs | docs/ingest-w3-g3-g9-20261231 | docs/private-delivery/W3-模型适配层规格-G3-20261231.md,docs/private-delivery/W3-数据不出域声明-G9-20261231.md | zcode | 2026-12-31T18:39Z | 2026-12-31T22:39Z | 用户裁定合理且及时→入库另一线 W3 G3 模型适配层规格 + G9 数据不出域声明到 docs/private-delivery/
+F:/Nexus/corps-wt-picomatch | docs/picomatch-review-renew-20270331 | .github/workflows/ci.yml,scripts/check_picomatch_fix.py | lead-picomatch | 2027-01-01T17:31Z | 2027-01-01T21:31Z | picomatch 豁免复核记录与续期至 2027-03-31（仅注释）
