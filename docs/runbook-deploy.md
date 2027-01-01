@@ -499,7 +499,7 @@ find /opt/corps/uploads -type f -mtime +90 -delete
 ### 8.1 健康检查端点
 
 - **端点**：`GET /api/health`
-- **行为**：执行 `SELECT 1` 探测数据库（2s 超时），返回 `{ code: 200, data: { status: "ok", db: "up", uptimeSec } }`
+- **行为**：执行 `SELECT 1` 探测数据库（8s 超时），返回 `{ code: 200, data: { status: "ok", db: "up", uptimeSec } }`
 - **Docker**：Dockerfile 已配置 `HEALTHCHECK`（15s 间隔、5s 超时、40s 启动宽限）
 - **CI**：集成测试启动等待循环依赖此端点判断服务就绪
 

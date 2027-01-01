@@ -19,7 +19,7 @@
 
 - `web/lib/red-metrics.ts`（桶边界、标签规范化、基数上限）
 - `web/app/api/metrics/route.ts`（序列名与接线现状注释）
-- `web/app/api/health/route.ts`（真实 DB 探测 + 2s 超时）
+- `web/app/api/health/route.ts`（真实 DB 探测 + 8s 超时）
 - `.github/workflows/smoke.yml`（探测节奏与"别按 cron 字面理解"的实测结论）
 - `scripts/score_maturity.py` 的 `observability-5/6`（按生产代码里 `withRed(` 调用点计数）
 
@@ -35,7 +35,7 @@
 | 逐路由请求数（RED-R） | `corps_http_requests_total{route}` | counter，**仅 `withRed()` 包装过的 handler 会计数** | 部分可用：376 / 448 个 handler ≈84%（快照 2026-10-29） |
 | 逐路由错误数（RED-E） | `corps_http_request_errors_total{route}` | counter，来自 `onRequestError` | 全路由可用（与上面**不同源**，见 §3） |
 | 逐路由耗时（RED-D） | `corps_http_request_duration_ms{route}` | histogram，桶边界 1/5/25/100/500/2500/10000 ms + `+Inf` | 部分可用，与 RED-R 同源同范围 |
-| 实例健康（含 DB） | `/api/health` → `{status, db, uptimeSec}` | 真实执行 `SELECT 1`，与 2s 超时赛跑；超时/失败判 `degraded` | 可用 |
+| 实例健康（含 DB） | `/api/health` → `{status, db, uptimeSec}` | 真实执行 `SELECT 1`，与 8s 超时赛跑；超时/失败判 `degraded` | 可用 |
 | 外部探活 | `.github/workflows/smoke.yml` | `SMOKE_TARGET_URL=https://corps-five.vercel.app`（2026-10-22 起设置） | 可用，但**节奏不是 15 分钟**，见 §3 |
 | 前端/服务端错误上报 | `web/lib/observability.ts` | 错误事件上报 | 可用（不进 `/api/metrics`，与 RED-E 不是同一条链路） |
 
