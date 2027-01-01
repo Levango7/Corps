@@ -208,6 +208,11 @@ services:
       DEEPSEEK_REASONER_MODEL: ${DEEPSEEK_REASONER_MODEL:-deepseek-reasoner}
       OPENAI_CHAT_MODEL: ${OPENAI_CHAT_MODEL:-gpt-4o-mini}
       OPENAI_REASONER_MODEL: ${OPENAI_REASONER_MODEL:-o3-mini}
+      # 可选：模型/端点白名单（G3 模型适配层，JSON 数组）。未设/空=内置默认规则
+      # （只放行 DeepSeek 官方 + OpenAI 官方的默认四个模型）；非空即整体替换内置规则，
+      # 非法 JSON/条目 → deny-all（fail-closed）。格式见 web/lib/ai/provider-allowlist.ts
+      # 与 docs/private-delivery/W3-模型适配层规格-G3-20261231.md。
+      AI_PROVIDER_ALLOWLIST: ${AI_PROVIDER_ALLOWLIST:-}
       # 可选：模型价格表覆盖/扩展（JSON，美元/1M tokens；与内置 DeepSeek 默认价合并、
       # 同名覆盖）。私有网关/国产模型配置后成本才计入已定价统计；留空=仅内置价。
       AI_MODEL_PRICING: ${AI_MODEL_PRICING:-}

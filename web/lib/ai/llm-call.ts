@@ -8,9 +8,9 @@ import {
   getFallbackModel,
   requireDefaultModel,
   requireReasonerModel,
-  isDeepSeekConfigured,
-  isOpenAIConfigured,
+  canUseFallback,
 } from "@/lib/ai/deepseek";
+import type { ProviderKind } from "@/lib/ai/provider-allowlist";
 
 /**
  * LLM 调用统一封装：超时防护 + 主备切换（2026-11-07 P1 批接线）。
@@ -49,6 +49,7 @@ export async function callLLM<T>(
   opts: { reasoner?: boolean },
   run: (model: LanguageModelV4, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
+  const kind: ProviderKind = opts.reasoner ? "reasoner" : "chat";
   const { signal, cleanup } = createAbortTimeout(
     opts.reasoner ? REASONER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS,
     label,
@@ -58,6 +59,7 @@ export async function callLLM<T>(
       () => run(opts.reasoner ? requireReasonerModel() : requireDefaultModel(), signal),
       () => run(getFallbackModel(opts.reasoner ?? false), signal),
       label,
+      kind,
     );
   } finally {
     cleanup();
@@ -76,11 +78,13 @@ export function callLLMStream<O>(
   run: (model: LanguageModelV4, signal: AbortSignal) => O,
 ): O {
   const timeoutMs = opts.reasoner ? REASONER_TIMEOUT_MS : DEFAULT_TIMEOUT_MS;
+  const kind: ProviderKind = opts.reasoner ? "reasoner" : "chat";
   const signal = AbortSignal.timeout(timeoutMs);
   try {
     return run(opts.reasoner ? requireReasonerModel() : requireDefaultModel(), signal);
   } catch (error) {
-    if (isDeepSeekConfigured() && isOpenAIConfigured()) {
+    // 与 callLLM 同口径：仅主备都被放行时才允许切换（备被拒时不得调用 fallback）
+    if (canUseFallback(kind)) {
       logger.warn("[ai] streamText 主提供商构造失败，切换到 fallback", {
         label,
         error: error instanceof Error ? error.message : String(error),
