@@ -4,4 +4,3 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
-F:/Nexus/corps-wt-w3-docs | docs/ingest-w3-g3-g9-20261231 | docs/private-delivery/W3-模型适配层规格-G3-20261231.md,docs/private-delivery/W3-数据不出域声明-G9-20261231.md | zcode | 2026-12-31T18:39Z | 2026-12-31T22:39Z | 用户裁定合理且及时→入库另一线 W3 G3 模型适配层规格 + G9 数据不出域声明到 docs/private-delivery/
