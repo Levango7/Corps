@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { auth, authenticate } from "@/lib/auth";
 import { apiMsg } from "@/lib/api-messages";
 import { AiQuotaExceededError } from "@/lib/ai/usage-limit";
+import { isDeepSeekConfigured, isOpenAIConfigured, isSlotAllowed } from "@/lib/ai/deepseek";
 
 /**
  * AI 路由共享认证与响应辅助。
@@ -46,9 +47,17 @@ export function aiNotConfiguredResponse(req: NextRequest): NextResponse {
   );
 }
 
-/** 检查 AI 服务是否已配置（DEEPSEEK_API_KEY 或 OPENAI_API_KEY 任一存在且非空） */
+/**
+ * 检查 AI 服务是否已配置：任一槽位「API key 非空**且**白名单放行（chat 档）」即为 true。
+ *
+ * 与旧口径（只看 key 非空）的区别：`AI_PROVIDER_ALLOWLIST` 非法或端点/模型未命中时
+ * 返回 false（fail-closed），路由统一 503 + aiNotConfigured 文案；不会向未授权端点发请求。
+ */
 export function isAiConfigured(): boolean {
-  return !!process.env.DEEPSEEK_API_KEY || !!process.env.OPENAI_API_KEY;
+  return (
+    (isDeepSeekConfigured() && isSlotAllowed("deepseek", "chat")) ||
+    (isOpenAIConfigured() && isSlotAllowed("openai", "chat"))
+  );
 }
 
 /**

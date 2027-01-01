@@ -32,13 +32,16 @@ npx playwright test e2e/logout-cache.spec.ts
 
 `e2e/agent-execution-stub.spec.ts` 用同目录的 `stub-llm-server.ts`（OpenAI 兼容
 `/v1/chat/completions`）代替真实模型。CI 的 E2E job 会另起一个 `next start -p 3001`，
-**只给这个 server** 配 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（指向用例自起的 :4010 stub）
-与 `CRON_SECRET`，再单独跑本文件（见 ci.yml `Run stub-provider decision execution E2E`）。
+**只给这个 server** 配 `DEEPSEEK_API_KEY`/`DEEPSEEK_BASE_URL`（指向用例自起的 :4010 stub）、
+`AI_PROVIDER_ALLOWLIST`（G3 白名单，fail-closed：必须放行 `127.0.0.1` + stub 模型名）与
+`CRON_SECRET`，再单独跑本文件（见 ci.yml `Run stub-provider decision execution E2E`）。
 本地跑法：
 
 ```bash
-# 终端 A：server 的模型地址指向本机 stub（另设非空 key 让 isAiConfigured 为真）
+# 终端 A：server 的模型地址指向本机 stub（另设非空 key 让 isAiConfigured 为真；
+#         G3 白名单必须显式放行 127.0.0.1，否则 isAiConfigured() 为假、所有 AI 调用 503）
 cd web && DEEPSEEK_API_KEY=e2e-stub-key DEEPSEEK_BASE_URL=http://127.0.0.1:4010/v1 \
+  AI_PROVIDER_ALLOWLIST='[{"host":"127.0.0.1","models":["deepseek-chat","deepseek-reasoner"]}]' \
   CRON_SECRET=e2e-cron-secret RATE_LIMIT_DISABLED=1 npx next dev -p 3100
 
 # 终端 B：stub 由用例自己起（test.beforeAll），worker 由用例调 /api/cron/agent-execution 驱动

@@ -30,6 +30,7 @@ services:
       # app 的 DeepSeek SDK 与 Python sidecar 使用不同变量名；key 仅从 env 注入。
       DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com/v1}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      AI_PROVIDER_ALLOWLIST: ${AI_PROVIDER_ALLOWLIST:-}
     depends_on:
       nexusloom:
         condition: service_healthy

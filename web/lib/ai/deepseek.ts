@@ -1,6 +1,16 @@
 import { createOpenAI } from "@ai-sdk/openai";
 import type { LanguageModelV4 } from "@ai-sdk/provider";
 import { logger } from "@/lib/logger";
+import {
+  AiProviderNotAllowedError,
+  checkProviderAllowed,
+  getProviderBaseUrl,
+  getProviderEndpoint,
+  getProviderModelId,
+  type AllowlistRejectReason,
+  type ProviderKind,
+  type ProviderSlot,
+} from "@/lib/ai/provider-allowlist";
 
 /**
  * AI 提供商客户端与模型管理 — DeepSeek 主 + OpenAI 备。
@@ -37,15 +47,21 @@ import { logger } from "@/lib/logger";
  * 避免后人误读成"空串与未设置是两种不同状态"。
  */
 
-/** DeepSeek 客户端（首选，OpenAI 兼容格式；网关地址可用 DEEPSEEK_BASE_URL 覆盖） */
-export const deepseek = createOpenAI({
-  baseURL: process.env.DEEPSEEK_BASE_URL || "https://api.deepseek.com/v1",
+/**
+ * 两个客户端刻意**不再导出**（G3 模型适配层 allowlist 改造）：一旦被路由直接
+ * `import { deepseek }` 调用 `deepseek.chat(...)`，就会绕过 `checkProviderAllowed`
+ * 的白名单判定。所有调用必须经 getter / require / withFallback / callLLM。
+ *
+ * DeepSeek 客户端（首选，OpenAI 兼容格式；网关地址可用 DEEPSEEK_BASE_URL 覆盖）
+ */
+const deepseek = createOpenAI({
+  baseURL: getProviderBaseUrl("deepseek"),
   apiKey: process.env.DEEPSEEK_API_KEY || "",
 });
 
 /** OpenAI 客户端（fallback；网关地址可用 OPENAI_BASE_URL 覆盖） */
-export const openai = createOpenAI({
-  baseURL: process.env.OPENAI_BASE_URL || "https://api.openai.com/v1",
+const openai = createOpenAI({
+  baseURL: getProviderBaseUrl("openai"),
   apiKey: process.env.OPENAI_API_KEY || "",
 });
 
@@ -57,10 +73,10 @@ export const openai = createOpenAI({
  * 模型 ID 可配置（自建/聚合网关的模型命名与官方不同，例如 OpenRouter 的
  * `nvidia/nemotron-3.5-lightning:free`）。默认值保持原有选型不变。
  */
-const deepseekModelId = process.env.DEEPSEEK_CHAT_MODEL || "deepseek-chat";
-const deepseekReasonerModelId = process.env.DEEPSEEK_REASONER_MODEL || "deepseek-reasoner";
-const openaiModelId = process.env.OPENAI_CHAT_MODEL || "gpt-4o-mini";
-const openaiReasonerModelId = process.env.OPENAI_REASONER_MODEL || "o3-mini";
+const deepseekModelId = getProviderModelId("deepseek", "chat");
+const deepseekReasonerModelId = getProviderModelId("deepseek", "reasoner");
+const openaiModelId = getProviderModelId("openai", "chat");
+const openaiReasonerModelId = getProviderModelId("openai", "reasoner");
 
 /**
  * 所有模型都必须显式钉 Chat Completions 端点（`.chat(...)`）：
@@ -98,64 +114,115 @@ export function isOpenAIConfigured(): boolean {
   return !!process.env.OPENAI_API_KEY;
 }
 
+/** 槽位是否已配置（仅看 key 非空；白名单判定见 isSlotAllowed） */
+export function isSlotConfigured(slot: ProviderSlot): boolean {
+  return slot === "deepseek" ? isDeepSeekConfigured() : isOpenAIConfigured();
+}
+
+/** 槽位某档位是否被白名单放行（AI_PROVIDER_ALLOWLIST + 生效端点/模型） */
+export function isSlotAllowed(slot: ProviderSlot, kind: ProviderKind = "chat"): boolean {
+  return checkProviderAllowed(slot, kind).allowed;
+}
+
+function providerNotAllowedError(
+  slot: ProviderSlot,
+  kind: ProviderKind,
+  reason: AllowlistRejectReason,
+): AiProviderNotAllowedError {
+  const { host, modelId } = getProviderEndpoint(slot, kind);
+  return new AiProviderNotAllowedError({ slot, host, modelId, reason });
+}
+
+/** 仅当主槽位与备槽位都被放行时才允许从主切到备（不允许「主被拒 → 再打备」） */
+export function canUseFallback(kind: ProviderKind = "chat"): boolean {
+  return (
+    isDeepSeekConfigured() &&
+    isSlotAllowed("deepseek", kind) &&
+    isOpenAIConfigured() &&
+    isSlotAllowed("openai", kind)
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 模型 getter 函数
 // ---------------------------------------------------------------------------
 
 /**
- * 获取通用模型 — 优先 DeepSeek，未配置时返回 OpenAI fallback，都未配置返回 null。
+ * 获取通用模型 — 优先 DeepSeek（key 非空**且**白名单放行），否则 OpenAI fallback
+ * （同样要求 key 非空且放行），都不可用返回 null。
+ *
+ * 主槽位被白名单拒绝时**直接**返回备槽位（不先尝试主槽位——避免把提示词发往未授权端点）。
  *
  * 调用方应在 isAiConfigured() 检查通过后使用，或使用 requireDefaultModel()。
  */
 export function getDefaultModel(): LanguageModelV4 | null {
-  if (isDeepSeekConfigured()) return deepseekDefaultModel;
-  if (isOpenAIConfigured()) return fallbackDefaultModel;
+  if (isDeepSeekConfigured() && isSlotAllowed("deepseek", "chat")) return deepseekDefaultModel;
+  if (isOpenAIConfigured() && isSlotAllowed("openai", "chat")) return fallbackDefaultModel;
   return null;
 }
 
 /**
- * 获取推理模型 — 优先 DeepSeek，未配置时返回 OpenAI fallback，都未配置返回 null。
+ * 获取推理模型 — 优先 DeepSeek（key 非空**且**白名单放行），否则 OpenAI fallback，都不可用返回 null。
  *
  * 调用方应在 isAiConfigured() 检查通过后使用，或使用 requireReasonerModel()。
  */
 export function getReasonerModel(): LanguageModelV4 | null {
-  if (isDeepSeekConfigured()) return deepseekReasonerModel;
-  if (isOpenAIConfigured()) return fallbackReasonerModel;
+  if (isDeepSeekConfigured() && isSlotAllowed("deepseek", "reasoner")) return deepseekReasonerModel;
+  if (isOpenAIConfigured() && isSlotAllowed("openai", "reasoner")) return fallbackReasonerModel;
   return null;
 }
 
 /**
  * 获取 fallback 模型 — callLLM/withFallback 的第二调用使用（2026-11-07 接线）。
  *
- * 与 getDefaultModel/getReasonerModel 不同：**不判断 DeepSeek 是否已配置**，
- * 恒返回 OpenAI 侧模型（withFallback 内部已保证仅在主备都配置时才会用到它）。
+ * 仅在备槽「key 非空**且**白名单放行」时可用。备槽被白名单拒绝时抛
+ * `AiProviderNotAllowedError`（不发起任何请求）；备槽 key 未配置时抛普通 Error。
  */
 export function getFallbackModel(reasoner = false): LanguageModelV4 {
+  const kind: ProviderKind = reasoner ? "reasoner" : "chat";
+  const decision = checkProviderAllowed("openai", kind);
+  if (!decision.allowed) {
+    throw providerNotAllowedError("openai", kind, decision.reason);
+  }
+  if (!isOpenAIConfigured()) {
+    throw new Error("Fallback AI provider not configured (OPENAI_API_KEY required)");
+  }
   return reasoner ? fallbackReasonerModel : fallbackDefaultModel;
 }
 
 /**
- * 获取通用模型 — 未配置任何提供商时抛出异常。
+ * 无模型可返回时的统一报错：
+ *  - 配了 key 但被白名单拒绝 → `AiProviderNotAllowedError`（含 slot/host/modelId/reason）
+ *  - 完全没配 key → 原有泛化 Error（保持既有调用方/测试口径）
+ */
+function requireModelOrThrow(kind: ProviderKind, model: LanguageModelV4 | null): LanguageModelV4 {
+  if (model) return model;
+  const configuredSlots: ProviderSlot[] = (["deepseek", "openai"] as const).filter(
+    isSlotConfigured,
+  );
+  for (const slot of configuredSlots) {
+    const decision = checkProviderAllowed(slot, kind);
+    if (!decision.allowed) throw providerNotAllowedError(slot, kind, decision.reason);
+  }
+  throw new Error("No AI provider configured (DEEPSEEK_API_KEY or OPENAI_API_KEY required)");
+}
+
+/**
+ * 获取通用模型 — 未配置任何提供商或全部被白名单拒绝时抛出异常。
  *
  * 适用于在 isAiConfigured() 检查之后直接使用，避免 null 处理样板代码。
  */
 export function requireDefaultModel(): LanguageModelV4 {
-  const model = getDefaultModel();
-  if (!model)
-    throw new Error("No AI provider configured (DEEPSEEK_API_KEY or OPENAI_API_KEY required)");
-  return model;
+  return requireModelOrThrow("chat", getDefaultModel());
 }
 
 /**
- * 获取推理模型 — 未配置任何提供商时抛出异常。
+ * 获取推理模型 — 未配置任何提供商或全部被白名单拒绝时抛出异常。
  *
  * 适用于在 isAiConfigured() 检查之后直接使用，避免 null 处理样板代码。
  */
 export function requireReasonerModel(): LanguageModelV4 {
-  const model = getReasonerModel();
-  if (!model)
-    throw new Error("No AI provider configured (DEEPSEEK_API_KEY or OPENAI_API_KEY required)");
-  return model;
+  return requireModelOrThrow("reasoner", getReasonerModel());
 }
 
 // ---------------------------------------------------------------------------
@@ -213,23 +280,27 @@ export function withCoT(systemPrompt: string, model: LanguageModelV4): string {
  * );
  * ```
  *
- * 仅当主提供商与 fallback 提供商不同时才会切换（即 DeepSeek 已配置时才会触发 fallback）。
+ * 仅当主槽位真的参与了调用（key 非空且白名单放行）**且**备槽位 key 非空且被
+ * 白名单放行时才切换：主槽位被拒时 getter 直接返回备槽位模型，绝不会「先调主
+ * 槽位失败再切备」；备槽位未被放行时也不得触发 fallbackCall（fail-closed）。
  *
  * @param primaryCall 主提供商调用函数
  * @param fallbackCall fallback 提供商调用函数
  * @param label 日志标签（如 "recognizeIntent" / "runAssistant:task_breakdown"）
+ * @param kind 调用档位（chat / reasoner）；旧 3 参调用默认 chat
  * @returns 主提供商或 fallback 提供商的调用结果
  */
 export async function withFallback<T>(
   primaryCall: () => Promise<T>,
   fallbackCall: () => Promise<T>,
   label: string,
+  kind: ProviderKind = "chat",
 ): Promise<T> {
   try {
     return await primaryCall();
   } catch (error) {
-    // 仅当 DeepSeek 已配置（主提供商与 fallback 不同）时才尝试 fallback
-    if (isDeepSeekConfigured() && isOpenAIConfigured()) {
+    // 仅当主槽位已启用且放行、备槽位也已配置且放行时才切换 fallback
+    if (canUseFallback(kind)) {
       logger.warn("[ai] 主提供商调用失败，切换到 fallback", {
         label,
         error: error instanceof Error ? error.message : String(error),
