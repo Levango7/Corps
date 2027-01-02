@@ -4,4 +4,3 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
-F:/Nexus/corps-wt-eval-20261225 | eval/prod-rls-auth-e2e-20270102 | docs/security/COMPLIANCE-MAPPING-v0.md,docs/ops/prod-rls-app-role-cutover.md,docs/ops/prod-schema-rls-convergence.md,docs/audit/PROD-RLS-AUTH-E2E-2027-01-02.md,docs/audit/PROD-RLS-AUTH-E2E-2027-01-02.json,docs/audit/PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md,scripts/prod-auth-e2e.mjs,.github/workflows/** | corps-eval-d94e | 2027-01-02T06:13Z | 2027-01-02T11:13Z | 生产 RLS 登录态 E2E 已通过；恢复口径 + 补记（2027-01-02）
