@@ -5,3 +5,4 @@
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
 F:/Nexus/corps-wt-l44 | docs/l44-pricing-sla | docs/decisions/OPEN-DECISIONS.md | l44-pricing | 2027-01-02T01:27Z | 2027-01-02T05:27Z | L44 报价与SLA口径落库 20270102
+F:/Nexus/corps-wt-l44 | docs/l44-pricing-sla | docs/private-delivery/** | l44-pricing | 2027-01-02T01:28Z | 2027-01-02T05:28Z | L44 报价与SLA口径落库 20270102
