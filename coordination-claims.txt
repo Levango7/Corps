@@ -4,6 +4,4 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
-F:/Nexus/corps-wt-l44 | docs/l44-pricing-sla | docs/decisions/OPEN-DECISIONS.md | l44-pricing | 2027-01-02T01:27Z | 2027-01-02T05:27Z | L44 报价与SLA口径落库 20270102
-F:/Nexus/corps-wt-l44 | docs/l44-pricing-sla | docs/private-delivery/** | l44-pricing | 2027-01-02T01:28Z | 2027-01-02T05:28Z | L44 报价与SLA口径落库 20270102
 F:/Nexus/corps-wt-g9-followups | chore/g9-livekit-profile-email-verify | docker-compose.yml,deploy/scripts/preflight.sh,deploy/.env.prod.example,deploy/README.md,.env.example,web/lib/auth.ts,scripts/verify_deploy_package.py | zcode | 2027-01-02T01:43Z | 2027-01-02T05:43Z | G9 收尾：LiveKit 根 compose 加 profile 默认不启（preflight 用 --profile livekit 渲染 + 文档启用法）；REQUIRE_EMAIL_VERIFICATION 模板默认 0 + preflight 一致性校验
