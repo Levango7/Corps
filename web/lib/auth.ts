@@ -18,9 +18,10 @@ import { decideWorkspaceWrite, parseWritePolicyMode } from "./write-policy";
  * 语义：REQUIRE_EMAIL_VERIFICATION=1 时注册不发会话凭据、需点击邮件链接
  * 完成验证后才能登录（register 路由读同一开关保持门控一致）。
  *
- * 代码默认关（flag 缺省），理由：多数环境未配置 Resend（lib/email.ts），
- * 邮件发不出去会把新用户全部锁死在验证页；生产模板
- * deploy/.env.prod.example 已置 1——部署即开启。开启前务必先配好 Resend。
+ * 代码默认关（flag 缺省），deploy/.env.prod.example 默认也改为 0（2027-01-02）：
+ * 多数环境未配置 Resend（lib/email.ts），邮件发不出去会把新用户全部锁死在验证页。
+ * 开启前必须先配好 RESEND_API_KEY + EMAIL_FROM；deploy/scripts/preflight.sh 第 8c 段
+ * 会对「REQUIRE_EMAIL_VERIFICATION=1 但邮件通道缺失」直接阻断部署。
  */
 export function requireEmailVerificationEnabled(): boolean {
   return envFlag("REQUIRE_EMAIL_VERIFICATION");

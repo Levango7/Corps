@@ -107,6 +107,11 @@ FAULT_CASES: list[tuple[str, dict[str, str], str]] = [
         {"ACME_EMAIL": ""},
         "ACME_EMAIL",
     ),
+    (
+        "REQUIRE_EMAIL_VERIFICATION=1 但无 Resend 邮件通道",
+        {"REQUIRE_EMAIL_VERIFICATION": "1", "RESEND_API_KEY": "", "EMAIL_FROM": ""},
+        "REQUIRE_EMAIL_VERIFICATION=1 但邮件通道未配置完整",
+    ),
 ]
 
 

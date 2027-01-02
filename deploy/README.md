@@ -188,6 +188,14 @@ CORPS_IMAGE_TAG=0.2.0        # 或 sha-<hash>，禁止 latest
 | 3000 | **否** | 生产 app 无宿主机端口，唯一入口是 Caddy |
 | 7881 + 50000-50100/UDP | 用 LiveKit 才开 | RTC 媒体，**不经 Caddy** |
 
+> **LiveKit 默认不启动**：根 compose 的 `livekit` 服务带 `profiles: ["livekit"]`（G9 出站收敛：
+> 不启音视频时不运行该容器，避免 `use_external_ip` 的 STUN 探测与媒体端口暴露）。
+> 启用三步：① `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` 换真值（与 `livekit.yaml` keys 一致）；
+> ② `CORPS_LIVEKIT_SITE_ADDRESS` 填域名；③ 在 `deploy/.env.prod` 加 `COMPOSE_PROFILES=livekit`
+> 后重新部署（Compose 从 `--env-file` 读取该变量激活 profile；既有部署首次启用也可执行一次
+> `docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod --profile livekit up -d livekit`）。
+> 不启用时保持哨兵值 + 空站点地址即可，`deploy.sh` 不会拉起 livekit。
+
 ---
 
 ## 5. 备案期的访问方式

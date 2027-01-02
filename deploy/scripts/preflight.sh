@@ -122,18 +122,21 @@ fi
 # 只渲染一次：渲染结果既用于"语法是否正确"的判定，也直接喂给字段解析。
 # 早期实现分两步（先 config 存变量、再单独 config 一次取字段），
 # 在本机要 40 秒以上——每次 config 都会重新展开 LiveKit 的 101 个 UDP 端口。
+# 注意：根 compose 的 livekit 服务带 `profiles: ["livekit"]`（默认不启动）；preflight
+# 的断言要看 livekit 的端口/日志上界配置，因此这里显式 `--profile livekit` 渲染
+# （与客户通过 COMPOSE_PROFILES=livekit 启用的形态一致；未启用时仍会校验配置完整性）。
 log_step "3/12 渲染 prod overlay"
 DB_PORTS=""; APP_PORTS=""; APP_HAS_BUILD=""; APP_IMAGE=""; CRON_IMAGE=""
 LOG_DB=""; LOG_APP=""; LOG_REDIS=""; LOG_CRON=""; LOG_LIVEKIT=""; LOG_CADDY=""
 REDIS_COMMAND=""; LIVEKIT_PORTS=""; CADDY_PORTS=""
 
-if ! _rendered="$(corpse_compose config 2>&1)"; then
+if ! _rendered="$(corpse_compose --profile livekit config 2>&1)"; then
   fail "prod overlay 渲染失败（compose -f docker-compose.yml -f deploy/docker-compose.prod.yml config）：
 ${_rendered}"
   RENDER_OK=0
 else
   # 再取一次 JSON 形态（供字段解析）。仍是一次 config 调用。
-  if ! _fields="$(corpse_compose config --format json 2>/dev/null | parse_assert_fields)"; then
+  if ! _fields="$(corpse_compose --profile livekit config --format json 2>/dev/null | parse_assert_fields)"; then
     fail "无法解析渲染后的 compose 配置（JSON 解析失败）"
     RENDER_OK=0
   else
@@ -360,6 +363,27 @@ if [[ -n "${_lk_enabled}" ]]; then
      && [[ "${LIVEKIT_API_SECRET}" != "${_LK_SENTINEL}" ]]; then
     ok "LIVEKIT_API_KEY/SECRET 非空且非哨兵值（LiveKit 已启用）"
   fi
+fi
+
+# ── 8c. 邮箱验证开关与邮件通道一致性 ──────────────────────────────────────────
+# REQUIRE_EMAIL_VERIFICATION=1 时注册后需点击邮件验证链接才能登录；若 RESEND_API_KEY /
+# EMAIL_FROM 未配置，邮件发不出去、新用户会被永久锁在验证页（无可见报错）。
+# 模板默认已改为 0；显式开启时必须有邮件通道，二者不一致直接阻断部署。
+log_step "8c/12 邮箱验证与邮件通道一致"
+if [[ "${REQUIRE_EMAIL_VERIFICATION:-}" == "1" ]]; then
+  _email_missing=""
+  [[ -z "${RESEND_API_KEY:-}" ]] && _email_missing="${_email_missing} RESEND_API_KEY"
+  [[ -z "${EMAIL_FROM:-}" ]] && _email_missing="${_email_missing} EMAIL_FROM"
+  if [[ -n "${_email_missing}" ]]; then
+    fail "REQUIRE_EMAIL_VERIFICATION=1 但邮件通道未配置完整（缺：${_email_missing# }）
+       注册后验证邮件发不出去，新用户会被锁在验证页无法登录。
+       二选一：① 配置 RESEND_API_KEY + EMAIL_FROM 后再开启；
+               ② 把 REQUIRE_EMAIL_VERIFICATION 改回 0（默认，新用户注册即可登录）"
+  else
+    ok "REQUIRE_EMAIL_VERIFICATION=1 且 RESEND_API_KEY / EMAIL_FROM 均已配置"
+  fi
+else
+  ok "REQUIRE_EMAIL_VERIFICATION 未开启（新用户注册无需邮件验证）"
 fi
 
 # ── 9. 磁盘余量 ──────────────────────────────────────────────────────────────
