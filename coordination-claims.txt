@@ -5,3 +5,4 @@
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
 F:/Nexus/corps-wt-l37-delta | docs/l37-exposure-delta-20270102 | docs/security/** | l37-delta | 2027-01-02T00:29Z | 2027-01-02T04:29Z | L37 暴露面清单 P2-4 订正 20270102
+F:/Nexus/corps-wt-l37-delta | docs/l37-exposure-delta-20270102 | docs/decisions/OPEN-DECISIONS.md | l37-delta | 2027-01-02T00:29Z | 2027-01-02T04:29Z | L37 暴露面清单 P2-4 订正 20270102
