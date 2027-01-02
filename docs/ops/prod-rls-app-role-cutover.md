@@ -1,8 +1,8 @@
 # Runbook：生产应用连接角色切回 `corps_app` 与 P0 复测
 
-> 状态：**待 owner 在 Vercel Production 配置 `CORPS_APP_DATABASE_URL` 并 Redeploy**。本文只给操作、验收与回滚清单，不自动执行，不含任何口令/连接串。
+> 状态：**已闭环（2027-01-02）**：2026-12-31 owner 已完成 Vercel Production 的 `CORPS_APP_DATABASE_URL` 切换与 Redeploy；#520 给出 `usename=corps_app` 直证，2027-01-02 真实 RLS 下登录态 E2E **16/16 PASS** 并完成清理（[PROD-RLS-AUTH-E2E-2027-01-02.md](../audit/PROD-RLS-AUTH-E2E-2027-01-02.md)）。本文保留为操作、验收与回滚清单，不自动执行，不含任何口令/连接串。
 > 关联：#516（2026-12-29 发现生产应用实际以 `neondb_owner` 连接，RLS 对应用流量不生效）、#518（运行时支持 `CORPS_APP_DATABASE_URL` 优先覆盖）、[PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md](../audit/PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md)、[COMPLIANCE-MAPPING-v0.md](../security/COMPLIANCE-MAPPING-v0.md)。
-> 日期：2026-12-31 CST（P0 口径自 2026-12-30 起生效）。
+> 日期：2026-12-31 CST；2027-01-02 CST 更新为已闭环。P0 口径自 2026-12-30 起、至 2027-01-02 恢复前为历史状态，见 [COMPLIANCE-MAPPING-v0.md](../security/COMPLIANCE-MAPPING-v0.md)。
 
 ## 0. 为什么必须做这次复测
 

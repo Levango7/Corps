@@ -68,3 +68,11 @@
 - **结论**：生产 Vercel 应用当前以 **`corps_app`（NOBYPASSRLS）** 连接数据库，健康检查的 `SELECT 1` 不再由 `neondb_owner` 执行；§3 记录的「生产 RLS 对应用流量不生效」已闭合，RLS 策略（93 表启用/FORCE、318 条策略）对应用流量生效。
 - **配置现状**：Vercel Production 环境变量 `CORPS_APP_DATABASE_URL` 已设置为 `corps_app` 连接串（敏感值，不落文档）；集成托管的 `DATABASE_URL` 保留（仍为 owner，供迁移/运维工具与回退使用，但应用运行时已不被选用）。`neondb_owner` 仍为 BYPASSRLS 角色，勿改回 `DATABASE_URL` 指向它。
 - **残留边界**：本次直证覆盖 `/api/health` 的 `SELECT 1` 连接角色；**未**在生产做登录/任务读写的端到端 RLS 回归（生产库业务表为空，需真实工作区才能验 GUC 正样本），该回归留待有真实数据或有维护窗口时执行；`smoke` 仍为 `SELECT 1` 探活，不代表全部业务路径已验。
+
+
+## 8. 2027-01-02 闭环补记：真实 RLS 下的登录态业务 E2E
+
+- [PROD-RLS-AUTH-E2E-2027-01-02.md](./PROD-RLS-AUTH-E2E-2027-01-02.md) / [JSON](./PROD-RLS-AUTH-E2E-2027-01-02.json)：2027-01-02T05:59:16–05:59:24Z 用 GitHub runner 运行生产登录态业务 E2E（run 53257154666），**16/16 PASS**（注册→登录→用户/工作区→任务写改读→决策读回→overview/usage→logout→401）。
+- 测试数据已按精确 id 用 owner 连接删除：业务表回到 0；全 public schema 680 个 text/uuid/varchar 列扫描 0 残留；`analytics_events` 38→33（近时段 0）。
+- 结合 §7 的 `usename=corps_app` 直证，#519 runbook 的 §2 D 硬判据已补齐；`COMPLIANCE-MAPPING-v0.md` 已恢复「当前全量覆盖（RLS/GUC、健康/路由基线与登录态最小业务 E2E 已验证）」。
+- 边界：HTTP API 级，不是浏览器 UI 回归；未调用 AI 执行 POST；单用户/单工作区，未做并发/API 级跨租户负向；角色直证来自 §7，本 E2E 未并发采样 `pg_stat_activity`。不得把 12-25 的 owner 路径 E2E 当作新角色证据。
