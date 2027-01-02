@@ -899,6 +899,9 @@ jobs:
           RATE_LIMIT_DISABLED: "1"
           DEEPSEEK_API_KEY: "e2e-stub-key"
           DEEPSEEK_BASE_URL: "http://127.0.0.1:4010/v1"
+          # G3 allowlist（fail-closed）：stub 指向 127.0.0.1 + 默认模型名，必须显式放行；
+          # 漏配会让所有 AI 调用 503（isAiConfigured=false）。
+          AI_PROVIDER_ALLOWLIST: '[{"name":"e2e-stub","host":"127.0.0.1","models":["deepseek-chat","deepseek-reasoner"]}]'
           CRON_SECRET: "e2e-cron-secret"
           E2E_STUB_AI: "1"
           E2E_STUB_LLM_PORT: "4010"

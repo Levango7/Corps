@@ -128,6 +128,10 @@ describeDb("决策执行 stub-provider E2E（真库）", () => {
     process.env.DEEPSEEK_BASE_URL = `http://127.0.0.1:${address.port}/v1`;
     process.env.DEEPSEEK_REASONER_MODEL = "stub-reasoner";
     process.env.DEEPSEEK_CHAT_MODEL = "stub-chat";
+    // G3 allowlist（fail-closed）：stub 的 host/模型必须显式放行，否则 isAiConfigured=false。
+    process.env.AI_PROVIDER_ALLOWLIST = JSON.stringify([
+      { name: "stub-e2e", host: "127.0.0.1", models: ["stub-chat", "stub-reasoner"] },
+    ]);
     process.env.OPENAI_API_KEY = "";
     process.env.OPENAI_BASE_URL ||= "http://127.0.0.1:9/v1";
     process.env.BETTER_AUTH_SECRET ||= "stub-e2e-better-auth-secret-32chars";
