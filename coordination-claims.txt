@@ -4,3 +4,4 @@
 # 不走 PR + CI —— 这样认领在**合并前**就可见。为什么不在仓库文件里：见脚本 docstring。
 #
 # 格式：worktree | 分支 | 路径 glob | agent | since | expires | 意图
+F:/Nexus/corps-wt-l44 | docs/l44-pricing-sla | docs/decisions/OPEN-DECISIONS.md | l44-pricing | 2027-01-02T01:27Z | 2027-01-02T05:27Z | L44 报价与SLA口径落库 20270102
