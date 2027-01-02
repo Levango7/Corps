@@ -1,0 +1,226 @@
+{
+  "schemaVersion": 1,
+  "date": "2027-01-02",
+  "timezoneNote": "UTC date 2027-01-02; Asia/Shanghai 2027-01-02 13:58–14:08",
+  "scope": "生产应用切到 corps_app 之后的登录态业务 E2E（真实 RLS）：注册 → 登录 → 用户/工作区 → 任务创建/更新/读回 → 决策记录创建/读回 → 登录态 execution overview/usage stats → logout → 401。测试数据已清理。",
+  "main": "1c30eff",
+  "baseUrl": "https://corps-five.vercel.app",
+  "workflowRun": {
+    "id": 53257154666,
+    "url": "https://github.com/Levango7/Corps/actions/runs/53257154666",
+    "workflowName": "tmp-prod-rls-auth-e2e-20270102",
+    "event": "push",
+    "headBranch": "tmp/prod-rls-auth-e2e-20270102",
+    "headSha": "6392aacd34aefbe3b48a1437a2187593bea5efe5",
+    "createdAt": "2027-01-02T05:58:22Z",
+    "updatedAt": "2027-01-02T05:59:28Z",
+    "jobName": "prod-auth-e2e",
+    "jobStartedAt": "2027-01-02T05:59:12Z",
+    "jobCompletedAt": "2027-01-02T05:59:28Z",
+    "conclusion": "success"
+  },
+  "previousRoleProof": {
+    "note": "#520 的生产应用角色直证（本 E2E 之前）：2026-12-31T14:02:28Z smoke 200；14:02:33.250Z owner 采样 pg_stat_activity 捕获 usename=corps_app、application_name=pgbouncer、query=SELECT 1。本 E2E 未并发采样 pg_stat_activity。",
+    "doc": "docs/audit/PROD-RLS-ORIGINAL-SMOKE-2026-12-29.md#7"
+  },
+  "result": {
+    "schemaVersion": 1,
+    "startedAt": "2027-01-02T05:59:16.198Z",
+    "finishedAt": "2027-01-02T05:59:24.660Z",
+    "baseUrl": "https://corps-five.vercel.app",
+    "phase": "register",
+    "tag": "a52c5367",
+    "outcome": "pass",
+    "account": {
+      "emailPresent": true,
+      "workspaceName": "Corps RLS E2E a52c5367"
+    },
+    "ids": {
+      "userId": "01421f10-c400-46be-8881-29fcd1661365",
+      "workspaceId": "aa4cd5a6-e097-425d-b1b5-6eb4d69d0be4",
+      "workspaceName": "Corps RLS E2E a52c5367",
+      "role": "owner",
+      "taskId": "93f6035f-bb75-4b8b-9ea4-2f63d4533676",
+      "decisionId": "37c01a17-3b21-4065-bb77-ba268ec72d81"
+    },
+    "checks": [
+      {
+        "name": "health",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "workspaces-unauthenticated-401",
+        "ok": true,
+        "http": 401,
+        "message": "未授权"
+      },
+      {
+        "name": "register",
+        "ok": true,
+        "http": 201,
+        "emailVerificationRequired": false,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "login",
+        "ok": true,
+        "http": 200,
+        "workspaceCount": 1,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "login-sets-access-token-cookie",
+        "ok": true,
+        "setCookieNames": [
+          "access_token",
+          "__Secure-better-auth.session_token"
+        ]
+      },
+      {
+        "name": "session-users-me",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "session-workspaces",
+        "ok": true,
+        "http": 200,
+        "workspaceCount": 1
+      },
+      {
+        "name": "business-task-create",
+        "ok": true,
+        "http": 201
+      },
+      {
+        "name": "business-task-update",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "business-task-read",
+        "ok": true,
+        "http": 200
+      },
+      {
+        "name": "business-decision-create",
+        "ok": true,
+        "http": 201
+      },
+      {
+        "name": "business-decision-read",
+        "ok": true,
+        "http": 200,
+        "total": 1
+      },
+      {
+        "name": "session-execution-overview",
+        "ok": true,
+        "http": 200,
+        "message": "成功"
+      },
+      {
+        "name": "session-usage-stats",
+        "ok": true,
+        "http": 200,
+        "message": "OK"
+      },
+      {
+        "name": "logout",
+        "ok": true,
+        "http": 200,
+        "setCookieNames": [
+          "access_token"
+        ]
+      },
+      {
+        "name": "workspaces-after-logout-401",
+        "ok": true,
+        "http": 401,
+        "message": "未授权"
+      }
+    ],
+    "emailVerificationRequired": false
+  },
+  "cleanup": {
+    "userId": "01421f10-c400-46be-8881-29fcd1661365",
+    "workspaceId": "aa4cd5a6-e097-425d-b1b5-6eb4d69d0be4",
+    "currentRole": "neondb_owner",
+    "deletedWorkspace": 1,
+    "deletedUser": 1,
+    "before": {
+      "users": 1,
+      "workspaces": 1,
+      "members": 1,
+      "tasks": 1,
+      "decisions": 1,
+      "sessions": 1,
+      "accounts": 1,
+      "analytics_events": 38,
+      "notifications": 0,
+      "documents": 0,
+      "agent_executions": 0,
+      "ai_usage_logs": 0
+    },
+    "after": {
+      "users": 0,
+      "workspaces": 0,
+      "members": 0,
+      "tasks": 0,
+      "decisions": 0,
+      "sessions": 0,
+      "accounts": 0,
+      "analytics_events": 33,
+      "notifications": 0,
+      "documents": 0,
+      "agent_executions": 0,
+      "ai_usage_logs": 0
+    },
+    "left": {
+      "users": 0,
+      "workspaces": 0,
+      "members": 0,
+      "tasks": 0,
+      "decisions": 0,
+      "sessions": 0,
+      "accounts": 0
+    }
+  },
+  "leftoverScan": {
+    "columnsChecked": 680,
+    "columnsWithHits": 0,
+    "recentAnalytics": {
+      "c": 0,
+      "mx": null
+    },
+    "after": {
+      "users": 0,
+      "workspaces": 0,
+      "tasks": 0,
+      "decisions": 0,
+      "sessions": 0,
+      "accounts": 0,
+      "analytics_events": 33
+    }
+  },
+  "postRunSmoke": {
+    "id": 53258101997,
+    "url": "https://github.com/Levango7/Corps/actions/runs/53258101997",
+    "status": "completed",
+    "conclusion": "success",
+    "createdAt": "2027-01-02T06:07:38Z",
+    "updatedAt": "2027-01-02T06:08:34Z"
+  },
+  "limitations": [
+    "HTTP API 级，不是 Playwright 浏览器 UI 回归；未调用 AI 执行 POST；单用户/单工作区，未做并发/多成员跨租户 API 负向。",
+    "角色直证来自 #520 的 2026-12-31 采样；本 E2E 没有并发采样 pg_stat_activity，但同一部署/同一环境未由本线改变。",
+    "生产测试数据是临时的：成功跑完后按精确 id 用 owner 连接删除（已核对 0 残留）。"
+  ]
+}
