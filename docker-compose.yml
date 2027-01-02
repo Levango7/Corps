@@ -91,7 +91,13 @@ services:
   # 端口：7880 API/WebSocket（前端接入）、7881 UDP（RTC 媒体）、7882 UDP（TURN）
   # 配置：./livekit.yaml 挂载为 /config.yaml，keys 需与 LIVEKIT_API_KEY/SECRET 一致
   # 未配置时 app 的会议功能返回 503；配置后前端通过 LIVEKIT_URL 连接房间
+  # 默认不启动（G9 数据不出域/攻击面收敛）：本服务带 profiles: ["livekit"]，默认
+  # `docker compose up` 不会创建它（use_external_ip: true 会做 STUN 探测，且默认暴露
+  # 7881/TCP + 50000-50100/UDP）。启用音视频：配置真实 LIVEKIT_API_KEY/SECRET 与
+  # CORPS_LIVEKIT_SITE_ADDRESS，并在 deploy/.env.prod 设 `COMPOSE_PROFILES=livekit`
+  # （Compose 从 --env-file 读取）后部署；本地开发可 `docker compose --profile livekit up -d`。
   livekit:
+    profiles: ["livekit"]
     image: livekit/livekit-server:v1.8.3
     container_name: corps-livekit
     restart: unless-stopped
